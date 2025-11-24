@@ -37,17 +37,12 @@ let file, _main =
     | _ -> raise (Arg.Bad "Too many arguments")
   in
   Arg.parse spec set usage;
-  (match !file with Some f -> f | None -> Arg.usage spec usage; exit 1),
-  !main
-
-(* let report_loc (b,e) = *)
-(*   let l = b.pos_lnum in *)
-(*   let fc = b.pos_cnum - b.pos_bol + 1 in *)
-(*   let lc = e.pos_cnum - b.pos_bol + 1 in *)
-(*   eprintf "File \"%s\", line %d, characters %d-%d:\n" file l fc lc *)
+  (!file, (* TODO *)
+  (* (match !file with Some f -> f | None -> Arg.usage spec usage; exit 1), *)
+   !main)
 
 let () =
-  let _ = open_out file in
+  ignore file;
   try
     Rnd.init ();
     let ast = Generator.choose_file 1 5 in
