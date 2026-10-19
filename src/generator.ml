@@ -93,6 +93,15 @@ let add_deps (key: string) (var: string) =
 let get_deps name =
   try IdentMap.find name !depmap with Not_found -> IdentSet.empty
 
+let can_read ctxt var =
+  let deps = get_deps var in
+  ctxt.delayed || (not (IdentSet.mem ctxt.var deps) && not (var = ctxt.var))
+
+let var_candidates ctxt =
+  List.filter
+    (fun var -> (* var.ty == ctxt.ty && *) can_read ctxt var)
+  @@ IdentSet.elements !rset
+
 (* ************************************************************************** *)
 (*                        Identifiers and Types                               *)
 (* ************************************************************************** *)
@@ -124,7 +133,7 @@ let choose_type _ctxt _ =
 (* ************************************************************************** *)
 
 (* ok *)
-let rec choose_expr_const ctxt _ =
+let rec choose_expr_const ctxt _ _ =
   match ctxt.ty with
   | Tbool ->
     Ast.TE_const (Asttypes.Cbool (Rnd.choose_bool ()))
@@ -134,39 +143,17 @@ let rec choose_expr_const ctxt _ =
     else Ast.TE_const (Asttypes.Cint (-n))
   | Treal -> failwith "Real number generation unimplemented yet."
 
-and choose_expr_ident ctxt n =
-  let can_read ctxt var =
-    let deps = get_deps var in
-    ctxt.delayed || (not (IdentSet.mem ctxt.var deps) && not (var = ctxt.var))
-  in
-  let var_candidates ctxt =
-    List.filter
-      (fun var -> (* var.ty == ctxt.ty && *) can_read ctxt var)
-      @@ IdentSet.elements !rset
-  in
-  let candidates = var_candidates ctxt in
+and choose_expr_ident ctxt candidates n : Typed_ast.t_expr_desc =
   match candidates with
-  | [] -> choose_expr_const ctxt n (* fallback on const if we don't found a var *)
+  | [] ->
+    choose_expr_const ctxt candidates n (* fallback on const if we don't found a var *)
   | _ ->
     let var = Rnd.choose_list_elt candidates in
     if not ctxt.delayed then
       add_deps ctxt.var var;
     Ast.TE_ident (choose_ident ~id:var 1 10 Ident.Stream)
-      (*
-    let var = Rnd.choose_list_elt @@ var_candidates ctxt in
-    if can_read ctxt var then
-      (add_deps ctxt.var var;
-       Ast.TE_ident (choose_ident ~id:var 1 10 Ident.Stream))
-    else
-      begin
-        if k > 50 then choose_expr_const ctxt n (* fallback on const if we don't found a var *)
-        else choose_expr_aux @@ k + 1
-      end
-  in
-  choose_expr_aux 0
-      **)
 
-and choose_expr_op ctxt n =
+and choose_expr_op ctxt _candidates n =
   let expr_by_type =
     match ctxt.ty with
     | Tint -> [
@@ -208,20 +195,23 @@ and choose_expr_op ctxt n =
     | Treal -> failwith "Real numbers is unimplemented yet." in
   (Rnd.choose_list_elt @@ expr_by_type) n
 
-and choose_expr_if ctxt n =
+and choose_expr_if ctxt _candidates n =
   let cond = choose_expr
       { ctxt with ty = Asttypes.Tbool; var = ctxt.var  } @@ n - 1 in
   let then_expr = choose_expr ctxt @@ n - 1 in
   let else_expr = choose_expr ctxt @@ n - 1 in
   Ast.TE_op (Asttypes.Op_if, [cond; then_expr; else_expr])
 
-and choose_expr_arrow ctxt n =
-  Ast.TE_arrow (choose_expr { ctxt with initialized = true } @@ n - 1, choose_expr ctxt @@ n - 1)
+and choose_expr_arrow ctxt _candidates n =
+  Ast.TE_arrow (
+    choose_expr ctxt @@ n - 1,
+    choose_expr { ctxt with initialized = true } @@ n - 1)
 
-and choose_expr_pre ctxt n =
+and choose_expr_pre ctxt _candidates n =
   Ast.TE_pre (choose_expr { ctxt with delayed = true } @@ n - 1)
 
 and choose_expr ctxt n =
+  let candidates = var_candidates ctxt in
   Ast.{
     texpr_desc =
       (Rnd.choose_list_elt @@
@@ -234,17 +224,25 @@ and choose_expr ctxt n =
            match ctxt.ty with
            | Asttypes.Tint ->
              if ctxt.initialized then
-               [ choose_expr_const; choose_expr_ident; choose_expr_op;
-                 choose_expr_if ; choose_expr_arrow; choose_expr_pre; ]
+               if List.length candidates > 0 then
+                 [ choose_expr_const; choose_expr_ident; choose_expr_op;
+                   choose_expr_if ; choose_expr_arrow; choose_expr_pre; ]
+               else
+                 [ choose_expr_const; choose_expr_op;
+                   choose_expr_if ; choose_expr_arrow; choose_expr_pre; ]
              else
-               [ choose_expr_const; choose_expr_ident; choose_expr_op;
-                 choose_expr_if ; choose_expr_arrow ]
+               if List.length candidates > 0 then
+                 [ choose_expr_const; choose_expr_ident; choose_expr_op;
+                   choose_expr_if ; choose_expr_arrow ]
+               else
+                 [ choose_expr_const; choose_expr_op;
+                   choose_expr_if ; choose_expr_arrow ]
            | Asttypes.Tbool ->
              if ctxt.initialized then
                [ choose_expr_const; choose_expr_arrow; choose_expr_if ; choose_expr_pre; ]
              else
                [ choose_expr_const; choose_expr_if ; choose_expr_arrow; ]
-           | Asttypes.Treal -> failwith "Real unimplemented yet.") ctxt n;
+           | Asttypes.Treal -> failwith "Real unimplemented yet.") ctxt candidates n;
     texpr_type = [ctxt.ty];
     texpr_loc = loc ();
   }
