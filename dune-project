@@ -7,9 +7,9 @@
 (source
  (github username/reponame))
 
-(authors "Author Name <author@example.com>")
+(authors "Fabien Siron <fabien.siron@epita.fr>")
 
-(maintainers "Maintainer Name <maintainer@example.com>")
+(maintainers "Fabien Siron <fabien.siron@epita.fr>")
 
 (license LICENSE)
 
@@ -17,8 +17,8 @@
 
 (package
  (name lusmith)
- (synopsis "A short synopsis")
- (description "A longer description")
+ (synopsis "A simple random Lustre generator for fuzzing")
+ (description "A simple random Lustre generator for fuzzing")
  (depends ocaml)
  (tags
   ("add topics" "to describe" your project)))
