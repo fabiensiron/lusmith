@@ -83,7 +83,7 @@ and print_const_exp fmt ce_list = match ce_list with
   | h :: t -> fprintf fmt "%a,@ %a" print_const h print_const_exp t
 
 let print_eq fmt eq =
-  fprintf fmt "@[(%a) = @[%a@]@]"
+  fprintf fmt "@[%a = @[%a@]@]"
     (print_list Ident.print ",") eq.teq_patt.tpatt_desc
     print_exp eq.teq_expr
 
