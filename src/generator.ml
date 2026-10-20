@@ -8,13 +8,17 @@
 module Ast = Typed_ast
 module IdentSet = Set.Make(String)
 module IdentMap = Map.Make(String)
+module VarSet = Set.Make(struct
+    type t = Typed_ast.typed_var
+    let compare (v1, _) (v2, _) =  Int.compare v1.Ident.id v2.Ident.id
+  end)
 
 (* TODO: variable typing *)
 (* TODO: causality *)
 
 let identset = ref IdentSet.empty (* global generated identifiers *)
-let rset = ref IdentSet.empty (* identifiers that could be read *)
-let wset = ref IdentSet.empty (* identifiers that could be written *)
+let rset = ref VarSet.empty (* identifiers that could be read *)
+let wset = ref VarSet.empty (* identifiers that could be written *)
 let depmap = ref IdentMap.empty (* computed dependencies of each variables *)
 
 let max_depth = ref 5
@@ -28,18 +32,6 @@ let max_inputs = ref 10
 let min_outputs = ref 1
 let max_outputs = ref 10
 
-type env = {
-  mutable readable : IdentSet.t ;
-  mutable writable : IdentSet.t ;
-  mutable deps : IdentSet.t IdentMap.t ;
-}
-
-let new_environment () = {
-  readable = IdentSet.empty ;
-  writable = IdentSet.empty ;
-  deps = IdentMap.empty ;
-}
-
 type context = {
   (* TODO: add clocks *)
   ty : Asttypes.base_ty;
@@ -52,11 +44,11 @@ let loc () = Lexing.dummy_pos, Lexing.dummy_pos
 
 let reset_environment () =
   identset := IdentSet.empty;
-  rset := IdentSet.empty;
-  wset := IdentSet.empty;
+  rset := VarSet.empty;
+  wset := VarSet.empty;
   depmap := IdentMap.empty
 
-let pp_deps_aux aux = 
+let pp_deps_aux aux =
   Format.printf "@[<v 2>{";
   IdentMap.iter
     (fun key set ->
@@ -99,16 +91,16 @@ let can_read ctxt var =
 
 let var_candidates ctxt =
   List.filter
-    (fun var -> (* var.ty == ctxt.ty && *) can_read ctxt var)
-  @@ IdentSet.elements !rset
+    (fun var -> (snd var) == ctxt.ty && can_read ctxt (fst var).Ident.name)
+  @@ VarSet.elements !rset
 
 (* ************************************************************************** *)
 (*                        Identifiers and Types                               *)
 (* ************************************************************************** *)
 
-let choose_ident ?(id) =
+let choose_ident =
   let cpt = ref 0 in
-  fun min max kind ->
+  fun ?(id) min max kind ->
     incr cpt;
     Ident.{
       id = !cpt;
@@ -121,11 +113,11 @@ let choose_ident ?(id) =
       kind = kind;
     }
 
-let choose_identset set =
-  Rnd.choose_list_elt @@ IdentSet.elements set
+let choose_varset set =
+  Rnd.choose_list_elt @@ VarSet.elements set
 
 (* ok *)
-let choose_type _ctxt _ =
+let choose_type _ =
   if Rnd.choose_bool () then Asttypes.Tint else Asttypes.Tbool
 
 (* ************************************************************************** *)
@@ -149,9 +141,10 @@ and choose_expr_ident ctxt candidates n : Typed_ast.t_expr_desc =
     choose_expr_const ctxt candidates n (* fallback on const if we don't found a var *)
   | _ ->
     let var = Rnd.choose_list_elt candidates in
+    let vname = (fst var).Ident.name in
     if not ctxt.delayed then
-      add_deps ctxt.var var;
-    Ast.TE_ident (choose_ident ~id:var 1 10 Ident.Stream)
+      add_deps ctxt.var vname;
+    Ast.TE_ident (choose_ident ~id:vname 1 10 Ident.Stream)
 
 and choose_expr_op ctxt _candidates n =
   let expr_by_type =
@@ -212,13 +205,18 @@ and choose_expr_pre ctxt _candidates n =
 
 and choose_expr ctxt n =
   let candidates = var_candidates ctxt in
+  (* Printf.printf "Equation for %s\n" ctxt.var;
+  List.iter (fun (ident, _) ->
+      Printf.printf "%s, " ident.Ident.name
+  ) candidates;
+     Printf.printf "\n"; *)
   Ast.{
     texpr_desc =
       (Rnd.choose_list_elt @@
          if n <= 0 then
            match ctxt.ty with
            | Asttypes.Tint -> [ choose_expr_const; choose_expr_ident; ]
-           | Asttypes.Tbool -> [ choose_expr_const; ]
+           | Asttypes.Tbool -> [ choose_expr_const; choose_expr_ident ; ]
            | Asttypes.Treal -> failwith "Real unimplemented yet."
          else
            match ctxt.ty with
@@ -239,9 +237,16 @@ and choose_expr ctxt n =
                    choose_expr_if ; choose_expr_arrow ]
            | Asttypes.Tbool ->
              if ctxt.initialized then
-               [ choose_expr_const; choose_expr_arrow; choose_expr_if ; choose_expr_pre; ]
+               if List.length candidates > 0 then
+                 [ choose_expr_const; choose_expr_ident ; choose_expr_arrow;
+                   choose_expr_if ; choose_expr_pre; ]
+               else
+                 [ choose_expr_const; choose_expr_arrow; choose_expr_if ; choose_expr_pre; ]
              else
-               [ choose_expr_const; choose_expr_if ; choose_expr_arrow; ]
+               if List.length candidates > 0 then
+                 [ choose_expr_const; choose_expr_ident ; choose_expr_if ; choose_expr_arrow; ]
+               else
+                 [ choose_expr_const; choose_expr_if ; choose_expr_arrow; ]
            | Asttypes.Treal -> failwith "Real unimplemented yet.") ctxt candidates n;
     texpr_type = [ctxt.ty];
     texpr_loc = loc ();
@@ -262,14 +267,16 @@ and choose_expr ctxt n =
 (* ************************************************************************** *)
 
 let choose_patt () =
-  let id = choose_identset !wset in
-  wset := IdentSet.remove id !wset;
-  let var = choose_ident ~id 1 10 Ident.Stream in
+  let var = choose_varset !wset in
+  wset := VarSet.remove var !wset;
+  let ty = (snd var) in
+  let vname = (fst var).Ident.name in
+  (* let var = choose_ident ~id:vname 1 10 Ident.Stream in*)
   (Ast.{
-      tpatt_desc = [ var ];
+      tpatt_desc = [ (fst var) ];
       tpatt_type = [Asttypes.Tint];
       tpatt_loc = loc ()
-    }, { ty = Asttypes.Tint ; var = id ; delayed = false ; initialized = false })
+    }, { ty =  ty; var = vname ; delayed = false ; initialized = false })
 
 let choose_equation () =
   let (patt, ctxt) = choose_patt () in
@@ -285,74 +292,54 @@ let rec choose_list_while cond f =
     let elt = f () in elt :: choose_list_while cond f
   else []
 
+let choose_equations () =
+  choose_list_while
+    (fun () -> VarSet.cardinal !wset > 0)
+    choose_equation
+
 (* ************************************************************************** *)
 (*                         Declarations and Nodes                             *)
 (* ************************************************************************** *)
 
-let rec choose_input () =
-  (* TODO: bound recursion *)
-  let ident = (choose_ident !min_ident !max_ident Ident.Stream, Asttypes.Tint) in
-  if IdentSet.mem (fst ident).name !identset then choose_input ()
-  else
-    (
-      identset := IdentSet.add (fst ident).name !identset;
-      rset := IdentSet.add (fst ident).name !rset; ident)
-
-let rec choose_output () =
-  (* TODO: bound recursion *)
-  let ident = (choose_ident !min_ident !max_ident Ident.Stream, Asttypes.Tint) in
-  if IdentSet.mem (fst ident).name !identset then choose_output ()
-  else
-    (
-      identset := IdentSet.add (fst ident).name !identset;
-      rset := IdentSet.add (fst ident).name !rset;
-      wset := IdentSet.add (fst ident).name !wset;
-      ident)
-
-let rec choose_local () =
-  (* TODO: bound recursion *)
-  let ident = (choose_ident !min_ident !max_ident Ident.Stream, Asttypes.Tint) in
-  if IdentSet.mem (fst ident).name !identset then choose_local ()
-  else
-    (
-      identset := IdentSet.add (fst ident).name !identset;
-      rset := IdentSet.add (fst ident).name !rset;
-      wset := IdentSet.add (fst ident).name !wset;
-      ident)
-
-let rec choose_declaration env ~writable () =
-  let ident = (choose_ident !min_ident !max_ident Ident.Stream, Asttypes.Tint) in
+let rec choose_declaration ~writable () =
+  let typ = choose_type () in
+  let ident = (choose_ident !min_ident !max_ident Ident.Stream, typ) in
   (* fresh_ident "v" Ident.Stream in *)
-  (* let typ = choose_type () in *)
   if IdentSet.mem (fst ident).name !identset then
-    choose_declaration env ~writable ()
+    choose_declaration ~writable ()
   else
     begin
       identset := IdentSet.add (fst ident).name !identset;
-      rset := IdentSet.add (fst ident).name !rset;
+      rset := VarSet.add ident !rset;
       if writable then
-        wset := IdentSet.add (fst ident).name !wset;
+        wset := VarSet.add ident !wset;
 
-      (*env.readable <- IdentSet.add (fst ident).name env.readable;
-      if writable then
-        env.writable <- IdentSet.add (fst ident).name env.writable; *)
       ident
     end
 
+let check_range name min max =
+  if min < 0 || min > max then
+    invalid_arg
+      (Printf.sprintf "lusmith: invalid range %s = [%d, %d]" name min max)
+
+let check_configuration () =
+  check_range "identifier length" !min_ident !max_ident;
+  if !min_ident < 1 then invalid_arg "lusmith: identifier length must be positive";
+  check_range "inputs" !min_inputs !max_inputs;
+  check_range "outputs" !min_outputs !max_outputs;
+  if !min_outputs < 1 then invalid_arg "lusmith: at least one output is required";
+  check_range "locals" !min_locals !max_locals;
+  if !max_depth < 0 then invalid_arg "lusmith: negative max depth";
+  if !max_int <= 0 then invalid_arg "lusmith: max_int must be positive"
 
 let choose_node () =
   reset_environment ();
-  let env = new_environment () in
   (* TODO: add node name in environment to avoid multiple nodes with same name *)
   let ident = choose_ident 1 10 Ident.Node in
-(*  let inputs = Rnd.choose_list choose_input !min_inputs !max_inputs in
-  let outputs = Rnd.choose_list choose_output !min_outputs !max_outputs in
-    let locals = Rnd.choose_list choose_local !min_locals !max_locals in *)
-  let inputs = Rnd.choose_list (choose_declaration env ~writable:false) !min_inputs !max_inputs in
-  let outputs = Rnd.choose_list (choose_declaration env ~writable:true) !min_outputs !max_outputs in
-  let locals = Rnd.choose_list (choose_declaration env ~writable:true) !min_locals !max_locals in
-  let equations = choose_list_while
-      (fun () -> IdentSet.cardinal !wset > 0) choose_equation in
+  let inputs = Rnd.choose_list (choose_declaration ~writable:false) !min_inputs !max_inputs in
+  let outputs = Rnd.choose_list (choose_declaration ~writable:true) !min_outputs !max_outputs in
+  let locals = Rnd.choose_list (choose_declaration ~writable:true) !min_locals !max_locals in
+  let equations = choose_equations () in
   (* pp_deps (); *)
   Ast.{
     tn_name = ident;
@@ -364,4 +351,6 @@ let choose_node () =
   }
 
 let choose_file min max =
+  check_range "nodes" min max;
+  check_configuration ();
   Rnd.choose_list choose_node min max;
