@@ -17,6 +17,7 @@ module VarSet = Set.Make(struct
 (* TODO: causality *)
 
 let identset = ref IdentSet.empty (* global generated identifiers *)
+let nodeidentset = ref IdentSet.empty (* globale node generated identifiers *)
 let rset = ref VarSet.empty (* identifiers that could be read *)
 let wset = ref VarSet.empty (* identifiers that could be written *)
 let depmap = ref IdentMap.empty (* computed dependencies of each variables *)
@@ -158,29 +159,65 @@ and choose_expr_op ctxt _candidates n =
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_sub, [lhs; rhs]));
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_mul, [lhs; rhs]));
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_div, [lhs; rhs]));
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_mod, [lhs; rhs]));
       ]
     | Tbool -> [
+        (* TODO: allow polymorphic operators to generate any type *)
         (fun n ->
+           let exp = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_not, [exp]));
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_and, [lhs; rhs]));
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_or, [lhs; rhs]));
+        (fun n ->
+           let ty = choose_type () in
+           let ctxt = { ctxt with ty } in
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_eq, [lhs; rhs]));
         (fun n ->
+           let ty = choose_type () in
+           let ctxt = { ctxt with ty } in
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_neq, [lhs; rhs]));
         (fun n ->
+           let ty = Asttypes.Tint in (* TODO: choose ordered type *)
+           let ctxt = { ctxt with ty } in
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_lt, [lhs; rhs]));
         (fun n ->
+           let ty = Asttypes.Tint in (* TODO: choose ordered type *)
+           let ctxt = { ctxt with ty } in
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_le, [lhs; rhs]));
         (fun n ->
+           let ty = Asttypes.Tint in (* TODO: choose ordered type *)
+           let ctxt = { ctxt with ty } in
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_gt, [lhs; rhs]));
         (fun n ->
+           let ty = Asttypes.Tint in (* TODO: choose ordered type *)
+           let ctxt = { ctxt with ty } in
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_ge, [lhs; rhs]));
@@ -271,10 +308,9 @@ let choose_patt () =
   wset := VarSet.remove var !wset;
   let ty = (snd var) in
   let vname = (fst var).Ident.name in
-  (* let var = choose_ident ~id:vname 1 10 Ident.Stream in*)
   (Ast.{
       tpatt_desc = [ (fst var) ];
-      tpatt_type = [Asttypes.Tint];
+      tpatt_type = [ (snd var) ];
       tpatt_loc = loc ()
     }, { ty =  ty; var = vname ; delayed = false ; initialized = false })
 
@@ -353,4 +389,5 @@ let choose_node () =
 let choose_file min max =
   check_range "nodes" min max;
   check_configuration ();
+  nodeidentset := IdentSet.empty;
   Rnd.choose_list choose_node min max;
