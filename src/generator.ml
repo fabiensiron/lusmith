@@ -24,6 +24,7 @@ let depmap = ref IdentMap.empty (* computed dependencies of each variables *)
 
 let max_depth = ref 5
 let max_int = ref 255
+let max_real = ref 255.0
 let min_ident = ref 1
 let max_ident = ref 10
 let min_locals = ref 1
@@ -119,7 +120,10 @@ let choose_varset set =
 
 (* ok *)
 let choose_type _ =
-  if Rnd.choose_bool () then Asttypes.Tint else Asttypes.Tbool
+  [ Asttypes.Tint ; Asttypes.Treal ; Asttypes.Tbool ] |> Rnd.choose_list_elt
+
+let choose_ordered_type _ =
+  [ Asttypes.Tint ; Asttypes.Treal ] |> Rnd.choose_list_elt
 
 (* ************************************************************************** *)
 (*                               Expressions                                  *)
@@ -134,7 +138,10 @@ let rec choose_expr_const ctxt _ _ =
     let n = Rnd.choose_int !max_int in
     if Rnd.choose_bool () then Ast.TE_const (Asttypes.Cint n)
     else Ast.TE_const (Asttypes.Cint (-n))
-  | Treal -> failwith "Real number generation unimplemented yet."
+  | Treal ->
+    let r = Rnd.choose_real !max_real in
+    if Rnd.choose_bool () then Ast.TE_const (Asttypes.Creal r)
+    else Ast.TE_const (Asttypes.Creal (-. r))
 
 and choose_expr_ident ctxt candidates n : Typed_ast.t_expr_desc =
   match candidates with
@@ -173,7 +180,6 @@ and choose_expr_op ctxt _candidates n =
            Ast.TE_op (Asttypes.Op_mod, [lhs; rhs]));
       ]
     | Tbool -> [
-        (* TODO: allow polymorphic operators to generate any type *)
         (fun n ->
            let exp = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_not, [exp]));
@@ -198,31 +204,49 @@ and choose_expr_op ctxt _candidates n =
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_neq, [lhs; rhs]));
         (fun n ->
-           let ty = Asttypes.Tint in (* TODO: choose ordered type *)
+           let ty = choose_ordered_type () in
            let ctxt = { ctxt with ty } in
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_lt, [lhs; rhs]));
         (fun n ->
-           let ty = Asttypes.Tint in (* TODO: choose ordered type *)
+           let ty = choose_ordered_type () in
            let ctxt = { ctxt with ty } in
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_le, [lhs; rhs]));
         (fun n ->
-           let ty = Asttypes.Tint in (* TODO: choose ordered type *)
+           let ty = choose_ordered_type () in
            let ctxt = { ctxt with ty } in
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_gt, [lhs; rhs]));
         (fun n ->
-           let ty = Asttypes.Tint in (* TODO: choose ordered type *)
+           let ty = choose_ordered_type () in
            let ctxt = { ctxt with ty } in
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_ge, [lhs; rhs]));
       ]
-    | Treal -> failwith "Real numbers is unimplemented yet." in
+    | Treal -> [
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_add_f, [lhs; rhs]));
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_sub_f, [lhs; rhs]));
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_mul_f, [lhs; rhs]));
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_div_f, [lhs; rhs]));
+      ]
+  in
   (Rnd.choose_list_elt @@ expr_by_type) n
 
 and choose_expr_if ctxt _candidates n =
@@ -254,10 +278,11 @@ and choose_expr ctxt n =
            match ctxt.ty with
            | Asttypes.Tint -> [ choose_expr_const; choose_expr_ident; ]
            | Asttypes.Tbool -> [ choose_expr_const; choose_expr_ident ; ]
-           | Asttypes.Treal -> failwith "Real unimplemented yet."
+           | Asttypes.Treal -> [ choose_expr_const; choose_expr_ident ; ]
          else
            match ctxt.ty with
-           | Asttypes.Tint ->
+           | Asttypes.Tint
+           | Asttypes.Treal ->
              if ctxt.initialized then
                if List.length candidates > 0 then
                  [ choose_expr_const; choose_expr_ident; choose_expr_op;
@@ -276,15 +301,18 @@ and choose_expr ctxt n =
              if ctxt.initialized then
                if List.length candidates > 0 then
                  [ choose_expr_const; choose_expr_ident ; choose_expr_arrow;
-                   choose_expr_if ; choose_expr_pre; ]
+                   choose_expr_if ; choose_expr_pre; choose_expr_op ]
                else
-                 [ choose_expr_const; choose_expr_arrow; choose_expr_if ; choose_expr_pre; ]
+                 [ choose_expr_const; choose_expr_arrow; choose_expr_if ;
+                   choose_expr_pre; choose_expr_op ]
              else
                if List.length candidates > 0 then
-                 [ choose_expr_const; choose_expr_ident ; choose_expr_if ; choose_expr_arrow; ]
+                 [ choose_expr_const; choose_expr_op ; choose_expr_ident ;
+                   choose_expr_if ; choose_expr_arrow; ]
                else
-                 [ choose_expr_const; choose_expr_if ; choose_expr_arrow; ]
-           | Asttypes.Treal -> failwith "Real unimplemented yet.") ctxt candidates n;
+                 [ choose_expr_const; choose_expr_if ; choose_expr_op ;
+                   choose_expr_arrow; ]
+      ) ctxt candidates n;
     texpr_type = [ctxt.ty];
     texpr_loc = loc ();
   }

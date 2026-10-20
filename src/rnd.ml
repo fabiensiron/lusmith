@@ -72,6 +72,8 @@ let rec choose_string ~(cset_first: CharSet.t) ~(cset: CharSet.t) min max =
 
 let choose_int = R.full_int
 
+let choose_real = R.float
+
 let choose_list_elt l =
   List.nth l @@ choose_int @@ List.length l
 

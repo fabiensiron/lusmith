@@ -51,7 +51,14 @@ let rec print_exp fmt e = match e.texpr_desc with
   | TE_op (Op_gt, e1::e2::_) -> fprintf fmt "(%a) > (%a)" print_exp e1 print_exp e2
   | TE_op (Op_ge, e1::e2::_) -> fprintf fmt "(%a) >= (%a)" print_exp e1 print_exp e2
   | TE_op (Op_add, e1::e2::_) -> fprintf fmt "(%a) + (%a)" print_exp e1 print_exp e2
+  | TE_op (Op_add_f, e1::e2::_) -> fprintf fmt "(%a) + (%a)" print_exp e1 print_exp e2
   | TE_op (Op_sub, e1::e2::_) -> fprintf fmt "(%a) - (%a)" print_exp e1 print_exp e2
+  | TE_op (Op_sub_f, e1::e2::_) -> fprintf fmt "(%a) - (%a)" print_exp e1 print_exp e2
+  | TE_op (Op_mul, e1::e2::_) -> fprintf fmt "(%a) * (%a)" print_exp e1 print_exp e2
+  | TE_op (Op_mul_f, e1::e2::_) -> fprintf fmt "(%a) * (%a)" print_exp e1 print_exp e2
+  | TE_op (Op_div, e1::e2::_) -> fprintf fmt "(%a) / (%a)" print_exp e1 print_exp e2
+  | TE_op (Op_div_f, e1::e2::_) -> fprintf fmt "(%a) div (%a)" print_exp e1 print_exp e2
+  | TE_op (Op_mod, e1::e2::_) -> fprintf fmt "(%a) mod (%a)" print_exp e1 print_exp e2
   | TE_op (Op_not, e::_) -> fprintf fmt "not (%a)" print_exp e
   | TE_op (Op_and, e1::e2::_) -> fprintf fmt "(%a) and (%a)" print_exp e1 print_exp e2
   | TE_op (Op_or, e1::e2::_) -> fprintf fmt "(%a) or (%a)" print_exp e1 print_exp e2
