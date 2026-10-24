@@ -13,8 +13,8 @@ module VarSet = Set.Make(struct
     let compare (v1, _) (v2, _) =  Int.compare v1.Ident.id v2.Ident.id
   end)
 
-(* TODO: variable typing *)
-(* TODO: causality *)
+(* TODO: clocks *)
+(* TODO: node instanciation *)
 
 let identset = ref IdentSet.empty (* global generated identifiers *)
 let nodeidentset = ref IdentSet.empty (* globale node generated identifiers *)
@@ -22,17 +22,17 @@ let rset = ref VarSet.empty (* identifiers that could be read *)
 let wset = ref VarSet.empty (* identifiers that could be written *)
 let depmap = ref IdentMap.empty (* computed dependencies of each variables *)
 
-let max_depth = ref 5
-let max_int = ref 255
-let max_real = ref 255.0
-let min_ident = ref 1
-let max_ident = ref 10
-let min_locals = ref 1
-let max_locals = ref 10
-let min_inputs = ref 1
-let max_inputs = ref 10
-let min_outputs = ref 1
-let max_outputs = ref 10
+let max_depth = ref 20
+let max_int = ref 2550
+let max_real = ref 2550.0
+let min_ident = ref 5
+let max_ident = ref 20
+let min_locals = ref 5
+let max_locals = ref 20
+let min_inputs = ref 5
+let max_inputs = ref 20
+let min_outputs = ref 5
+let max_outputs = ref 20
 
 type context = {
   (* TODO: add clocks *)
@@ -178,6 +178,9 @@ and choose_expr_op ctxt _candidates n =
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_mod, [lhs; rhs]));
+        (fun n ->
+           let e = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_neg, [e]))
       ]
     | Tbool -> [
         (fun n ->
@@ -230,6 +233,9 @@ and choose_expr_op ctxt _candidates n =
       ]
     | Treal -> [
         (fun n ->
+           let e = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_neg_f, [e])) ;
+        (fun n ->
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_add_f, [lhs; rhs]));
@@ -264,6 +270,9 @@ and choose_expr_arrow ctxt _candidates n =
 and choose_expr_pre ctxt _candidates n =
   Ast.TE_pre (choose_expr { ctxt with delayed = true } @@ n - 1)
 
+and choose_expr_paren ctxt _candidates n =
+  Ast.TE_paren (choose_expr ctxt @@ n - 1)
+
 and choose_expr ctxt n =
   let candidates = var_candidates ctxt in
   (* Printf.printf "Equation for %s\n" ctxt.var;
@@ -286,32 +295,35 @@ and choose_expr ctxt n =
              if ctxt.initialized then
                if List.length candidates > 0 then
                  [ choose_expr_const; choose_expr_ident; choose_expr_op;
-                   choose_expr_if ; choose_expr_arrow; choose_expr_pre; ]
+                   choose_expr_if ; choose_expr_arrow; choose_expr_pre;
+                   choose_expr_paren ]
                else
                  [ choose_expr_const; choose_expr_op;
-                   choose_expr_if ; choose_expr_arrow; choose_expr_pre; ]
+                   choose_expr_if ; choose_expr_arrow; choose_expr_pre;
+                   choose_expr_paren ]
              else
                if List.length candidates > 0 then
                  [ choose_expr_const; choose_expr_ident; choose_expr_op;
-                   choose_expr_if ; choose_expr_arrow ]
+                   choose_expr_if ; choose_expr_arrow ; choose_expr_paren ]
                else
-                 [ choose_expr_const; choose_expr_op;
+                 [ choose_expr_const; choose_expr_op; choose_expr_paren ;
                    choose_expr_if ; choose_expr_arrow ]
            | Asttypes.Tbool ->
              if ctxt.initialized then
                if List.length candidates > 0 then
                  [ choose_expr_const; choose_expr_ident ; choose_expr_arrow;
-                   choose_expr_if ; choose_expr_pre; choose_expr_op ]
+                   choose_expr_if ; choose_expr_pre; choose_expr_op ;
+                   choose_expr_paren ]
                else
                  [ choose_expr_const; choose_expr_arrow; choose_expr_if ;
-                   choose_expr_pre; choose_expr_op ]
+                   choose_expr_pre; choose_expr_op ; choose_expr_paren ]
              else
                if List.length candidates > 0 then
                  [ choose_expr_const; choose_expr_op ; choose_expr_ident ;
-                   choose_expr_if ; choose_expr_arrow; ]
+                   choose_expr_if ; choose_expr_arrow ; choose_expr_paren ]
                else
                  [ choose_expr_const; choose_expr_if ; choose_expr_op ;
-                   choose_expr_arrow; ]
+                   choose_expr_arrow; choose_expr_paren ]
       ) ctxt candidates n;
     texpr_type = [ctxt.ty];
     texpr_loc = loc ();
@@ -365,11 +377,13 @@ let choose_equations () =
 (*                         Declarations and Nodes                             *)
 (* ************************************************************************** *)
 
+let keywords = [ "or" ; "and" ; "if" ; "end" ; "of" ; "fi" ; "any" ]
+
 let rec choose_declaration ~writable () =
   let typ = choose_type () in
   let ident = (choose_ident !min_ident !max_ident Ident.Stream, typ) in
   (* fresh_ident "v" Ident.Stream in *)
-  if IdentSet.mem (fst ident).name !identset then
+  if IdentSet.mem (fst ident).name !identset || List.mem (fst ident).name keywords then
     choose_declaration ~writable ()
   else
     begin
@@ -396,10 +410,20 @@ let check_configuration () =
   if !max_depth < 0 then invalid_arg "lusmith: negative max depth";
   if !max_int <= 0 then invalid_arg "lusmith: max_int must be positive"
 
+let rec choose_node_ident () =
+  let ident = choose_ident 1 10 Ident.Node in
+  if IdentSet.mem ident.name !nodeidentset || List.mem ident.name keywords then
+    choose_node_ident ()
+  else
+    begin
+      nodeidentset := IdentSet.add ident.name !nodeidentset;
+      ident
+    end
+
 let choose_node () =
   reset_environment ();
   (* TODO: add node name in environment to avoid multiple nodes with same name *)
-  let ident = choose_ident 1 10 Ident.Node in
+  let ident = choose_node_ident () in
   let inputs = Rnd.choose_list (choose_declaration ~writable:false) !min_inputs !max_inputs in
   let outputs = Rnd.choose_list (choose_declaration ~writable:true) !min_outputs !max_outputs in
   let locals = Rnd.choose_list (choose_declaration ~writable:true) !min_locals !max_locals in

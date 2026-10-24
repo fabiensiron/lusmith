@@ -12,6 +12,7 @@ type t_expr =
 and t_expr_desc =
   | TE_const of const
   | TE_ident of Ident.t
+  | TE_paren of t_expr
   | TE_op of op * t_expr list
   | TE_app of Ident.t * t_expr list
   | TE_prim of Ident.t * t_expr list

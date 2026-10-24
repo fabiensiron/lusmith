@@ -1,128 +1,215 @@
-(* code d'Adrien Guatto *)
+(*
+    Lusmith pretty printer
+
+    Intially based on the code of Adrien Guatto and inspired by Heptagon.
+*)
 
 open Format
 open Asttypes
 open Typed_ast
 
-let rec print_list f sep fmt l = match l with
-  | [] -> ()
-  | [x] -> f fmt x
-  | h :: t -> fprintf fmt "%a%s@ %a" f h sep (print_list f sep) t
+(* -------------------------------------------------------------------------- *)
+(* Lists                                                                      *)
+(* -------------------------------------------------------------------------- *)
 
-let rec print_list_eol f sep fmt l = match l with
-  | [] -> ()
-  | [x] -> fprintf fmt "%a%s" f x sep
-  | h :: t -> fprintf fmt "%a%s@\n%a" f h sep (print_list_eol f sep) t
+let pp_list pp_sep pp_elt fmt items =
+  let rec aux fmt = function
+    | [] -> ()
+    | [x] -> pp_elt fmt x
+    | x :: xs -> fprintf fmt "%a%a%a" pp_elt x pp_sep () aux xs
+  in
+  aux fmt items
 
-let print_const fmt c = match c with
-  | Cbool b -> fprintf fmt "%b" b
+let pp_comma fmt () = fprintf fmt ",@ "
+let pp_semicolon fmt () = fprintf fmt ";@ "
+let pp_newline fmt () = fprintf fmt "@,"
+let pp_blankline fmt () = fprintf fmt "@,@,"
+
+(* -------------------------------------------------------------------------- *)
+(* Literals and types                                                         *)
+(* -------------------------------------------------------------------------- *)
+
+let string_of_real x =
+  match classify_float x with
+  | FP_nan | FP_infinite ->
+      invalid_arg "lusmith: NaN/infinity is not a Lustre V4 literal"
+  | FP_normal | FP_subnormal | FP_zero ->
+      let s = Printf.sprintf "%.17g" x in
+      (* A real such as 2.0 must not turn into the integer literal 2. *)
+      if String.contains s '.' || String.contains s 'e' || String.contains s 'E'
+      then s
+      else s ^ ".0"
+
+let print_const fmt = function
+  | Cbool b -> pp_print_string fmt (if b then "true" else "false")
   | Cint i -> fprintf fmt "%d" i
-  | Creal f -> fprintf fmt "%f" f
+  | Creal x -> fprintf fmt "%s" (string_of_real x)
 
-let print_op fmt op = match op with
-  | Op_eq -> fprintf fmt "eq"
-  | Op_neq -> fprintf fmt "neq"
-  | Op_lt -> fprintf fmt "lt"
-  | Op_le -> fprintf fmt "le"
-  | Op_gt -> fprintf fmt "gt"
-  | Op_ge -> fprintf fmt "ge"
-  | Op_add -> fprintf fmt "add"
-  | Op_sub -> fprintf fmt "sub"
-  | Op_mul -> fprintf fmt "mul"
-  | Op_div -> fprintf fmt "div"
-  | Op_mod -> fprintf fmt "mod"
-  | Op_add_f -> fprintf fmt "add_f"
-  | Op_sub_f -> fprintf fmt "sub_f"
-  | Op_mul_f -> fprintf fmt "mul_f"
-  | Op_div_f -> fprintf fmt "div_f"
-  | Op_not -> fprintf fmt "~"
-  | Op_and -> fprintf fmt "and"
-  | Op_or -> fprintf fmt "or"
-  | Op_impl -> fprintf fmt "impl"
-  | Op_if -> fprintf fmt "ite"
-
-let rec print_exp fmt e = match e.texpr_desc with
-  | TE_const c -> print_const fmt c
-  | TE_ident x -> fprintf fmt "%a" Ident.print x
-  | TE_op (Op_eq, e1::e2::_) -> fprintf fmt "(%a) = (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_neq, e1::e2::_) -> fprintf fmt "(%a) <> (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_lt, e1::e2::_) -> fprintf fmt "(%a) < (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_le, e1::e2::_) -> fprintf fmt "(%a) <= (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_gt, e1::e2::_) -> fprintf fmt "(%a) > (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_ge, e1::e2::_) -> fprintf fmt "(%a) >= (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_add, e1::e2::_) -> fprintf fmt "(%a) + (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_add_f, e1::e2::_) -> fprintf fmt "(%a) + (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_sub, e1::e2::_) -> fprintf fmt "(%a) - (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_sub_f, e1::e2::_) -> fprintf fmt "(%a) - (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_mul, e1::e2::_) -> fprintf fmt "(%a) * (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_mul_f, e1::e2::_) -> fprintf fmt "(%a) * (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_div, e1::e2::_) -> fprintf fmt "(%a) / (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_div_f, e1::e2::_) -> fprintf fmt "(%a) div (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_mod, e1::e2::_) -> fprintf fmt "(%a) mod (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_not, e::_) -> fprintf fmt "not (%a)" print_exp e
-  | TE_op (Op_and, e1::e2::_) -> fprintf fmt "(%a) and (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_or, e1::e2::_) -> fprintf fmt "(%a) or (%a)" print_exp e1 print_exp e2
-  | TE_op (Op_if, c::te::ee::_) ->
-    fprintf fmt "(@[if (%a) then (%a) else (%a)@])" print_exp c print_exp te print_exp ee
-  | TE_op (op, el) -> fprintf fmt "%a(%a)" print_op op print_arg_list el
-  | TE_app (name, e_list) | TE_prim (name, e_list) ->
-      fprintf fmt "%a(@[%a@])" Ident.print name print_arg_list e_list
-  | TE_arrow (l, r) ->
-      fprintf fmt "@[(@[%a@]) -> (@[%a@])@]" print_exp l print_exp r
-  | TE_pre e ->
-      fprintf fmt "pre (@[%a@])" print_exp e
-  | TE_tuple e_list ->
-      fprintf fmt "(@[%a@])" print_tuple_arg_list e_list
-
-and print_arg_list fmt e_list = match e_list with
-  | [] -> ()
-  | [x] -> fprintf fmt "%a" print_exp x
-  | h :: t -> fprintf fmt "%a,@ %a" print_exp h print_arg_list t
-
-and print_tuple_arg_list fmt e_list = match e_list with
-  | [] -> assert false
-  | [x] -> fprintf fmt "%a" print_exp x
-  | h :: t -> fprintf fmt "%a,@ %a" print_exp h print_arg_list t
-
-and print_const_exp fmt ce_list = match ce_list with
-  | [] -> assert false
-  | [c] -> fprintf fmt "%a" print_const c
-  | h :: t -> fprintf fmt "%a,@ %a" print_const h print_const_exp t
-
-let print_eq fmt eq =
-  fprintf fmt "@[%a = @[%a@]@]"
-    (print_list Ident.print ",") eq.teq_patt.tpatt_desc
-    print_exp eq.teq_expr
-
-let print_base_type fmt bty = match bty with
-  | Tbool -> fprintf fmt "bool"
-  | Tint -> fprintf fmt "int"
-  | Treal -> fprintf fmt "real"
-
-(* let print_type = print_list print_cbase_type "*" *)
+let print_base_type fmt = function
+  | Tbool -> pp_print_string fmt "bool"
+  | Tint -> pp_print_string fmt "int"
+  | Treal -> pp_print_string fmt "real"
 
 let print_var_dec fmt (name, ty) =
-  fprintf fmt "%a : %a" Ident.print name print_base_type ty
+  fprintf fmt "%a: %a" Ident.print name print_base_type ty
 
-let print_var_dec_list = print_list print_var_dec ";"
+let print_var_dec_list fmt vars =
+  pp_list pp_semicolon print_var_dec fmt vars
+
+(* -------------------------------------------------------------------------- *)
+(* Expressions                                                                *)
+(* -------------------------------------------------------------------------- *)
+
+let print_op = function
+  | Op_eq -> "="
+  | Op_neq -> "<>"
+  | Op_lt -> "<"
+  | Op_le -> "<="
+  | Op_gt -> ">"
+  | Op_ge -> ">="
+  | Op_add | Op_add_f -> "+"
+  | Op_sub | Op_sub_f -> "-"
+  | Op_mul | Op_mul_f -> "*"
+  | Op_div -> "div"
+  | Op_div_f -> "/"
+  | Op_mod -> "mod"
+  | Op_and -> "and"
+  | Op_or -> "or"
+  | Op_impl -> "=>"
+  | Op_not | Op_if | Op_neg | Op_neg_f ->
+    invalid_arg "lusmith: expected a binary operator"
+
+let precedence_op = function
+  | Op_if -> 0
+  | Op_impl -> 2
+  | Op_or -> 3
+  | Op_and -> 4
+  | Op_eq | Op_neq | Op_lt | Op_le | Op_gt | Op_ge -> 5
+  | Op_not -> 6
+  | Op_add | Op_add_f | Op_sub | Op_sub_f -> 7
+  | Op_mul | Op_mul_f | Op_div | Op_div_f | Op_mod -> 8
+  | Op_neg | Op_neg_f -> 9
+
+let precedence e =
+  match e.texpr_desc with
+  | TE_op (op, _) -> precedence_op op
+  | TE_arrow _ -> 1
+  | TE_pre _ -> 9
+  | _ -> 10
+
+let rec print_exp fmt e =
+  print_exp_prec 0 fmt e
+
+and print_exp_prec min_prec fmt e =
+  if precedence e < min_prec then
+    fprintf fmt "(@[%a@])" print_exp_body e
+  else
+    print_exp_body fmt e
+
+and print_exp_body fmt e = match e.texpr_desc with
+  | TE_const c -> print_const fmt c
+  | TE_ident x -> Ident.print fmt x
+  | TE_paren e -> fprintf fmt "(@[%a@])" print_exp e
+
+  | TE_op (Op_if, [c; e1; e2]) ->
+    fprintf fmt "(@[<hov 2>if %a@ then %a@ else %a@])"
+      print_exp c
+      print_exp e1
+      print_exp e2
+
+  | TE_op (op, [e1; e2]) ->
+    let p = precedence_op op in
+    let p1, p2 =
+      match op with
+      | Op_impl -> p + 1, p
+      | Op_eq | Op_neq | Op_lt | Op_le | Op_gt | Op_ge -> p + 1, p + 1
+      | _ -> p, p +1
+    in
+    fprintf fmt "@[<hov 2>%a@ %s@ %a@]"
+      (print_exp_prec p1) e1
+      (print_op op)
+      (print_exp_prec p2) e2
+
+  | TE_op ((Op_neg | Op_neg_f), [e]) ->
+    fprintf fmt "@[<hov 2>-@ %a@]"
+      (print_exp_prec (precedence_op Op_neg)) e
+
+  | TE_op (Op_not, [e]) ->
+    fprintf fmt "@[<hov 2>not@ %a@]"
+      (print_exp_prec (precedence_op Op_not)) e
+
+  | TE_arrow (l, r) ->
+    fprintf fmt "@[<hov 2>%a@ -> %a@]"
+      (print_exp_prec 2) l
+      (print_exp_prec 2) r
+
+  | TE_pre e ->
+    fprintf fmt "@[<hov 2>pre@ %a@]"
+      (print_exp_prec 9) e
+
+  | TE_app (name, e_list) | TE_prim (name, e_list) ->
+      fprintf fmt "%a(@[<hov 2>%a@])"
+        Ident.print name
+        print_arg_list e_list
+
+  | TE_tuple e_list ->
+      if e_list = [] then invalid_arg "lusmith: invalid printing of empty tuple";
+      fprintf fmt "(@[<hov 2>%a@])" print_arg_list e_list
+
+  | _ -> invalid_arg "lusmith: invalid printer operation"
+
+and print_arg_list fmt e_list =
+  pp_list pp_comma print_exp fmt e_list
+
+(* -------------------------------------------------------------------------- *)
+(* Equations and nodes                                                        *)
+(* -------------------------------------------------------------------------- *)
+
+let print_eq fmt eq =
+  let names = eq.teq_patt.tpatt_desc in
+  match names with
+  | [] -> invalid_arg "lusmith: empty equation pattern"
+  | [name] ->
+    fprintf fmt "@[<hov 2>%a =@ %a@]"
+      Ident.print name
+      print_exp eq.teq_expr
+  | _ ->
+    fprintf fmt "@[<hov 2>(%a) =@ %a@]"
+      (pp_list pp_comma Ident.print) names
+      print_exp eq.teq_expr
+
+let rec print_eq_list fmt eqs =
+  match eqs with
+  | [] -> ()
+  | [eq] -> fprintf fmt "%a;" print_eq eq
+  | eq::eqs -> fprintf fmt "%a;@," print_eq eq; print_eq_list fmt eqs
+
+let rec print_local_dec_list fmt locals =
+  match locals with
+  | [] -> ()
+  | [var] -> fprintf fmt "%a;" print_var_dec var
+  | var::vars ->
+    fprintf fmt "%a;@," print_var_dec var;
+    print_local_dec_list fmt vars
 
 let print_node fmt nd =
   match nd.tn_local with
   | [] ->
     fprintf fmt
-      "@[node %a(@[%a@]) returns (@[%a@])@\n@[<v 2>let@ @[%a@]@]@\ntel@]"
+      "@[<v 0>node %a(@[<hov>%a@])@,returns (@,@[<hov 2>  %a@]@,);@,let@,@[<v 2>  %a@]@,tel@]"
       Ident.print nd.tn_name
       print_var_dec_list nd.tn_input
       print_var_dec_list nd.tn_output
-      (print_list_eol print_eq ";") nd.tn_equs
+      print_eq_list nd.tn_equs
   | _ ->
     fprintf fmt
-      "@[node %a(@[%a@]) returns (@[%a@])@\nvar @[%a;@]@\n@[<v 2>let@ @[%a@]@]@\ntel@]"
+      "@[<v 0>node %a(@[<hov>%a@])@,returns (@,@[<hov 2>  %a@]@,);@,var@,@[<v 2>  %a@]@,let@,@[<v 2>  %a@]@,tel@,@]"
       Ident.print nd.tn_name
       print_var_dec_list nd.tn_input
       print_var_dec_list nd.tn_output
-      print_var_dec_list nd.tn_local
-      (print_list_eol print_eq ";") nd.tn_equs
+      print_local_dec_list nd.tn_local
+      print_eq_list nd.tn_equs
 
 let print_node_list_std ndl =
-  List.iter (fun nd -> Format.printf "%a@\n@." print_node nd) ndl
+  List.iter (fun nd -> Format.printf "%a@,@," print_node nd) ndl;
+  Format.printf "@."
