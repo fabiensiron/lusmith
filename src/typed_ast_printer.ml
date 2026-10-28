@@ -75,20 +75,22 @@ let print_op = function
   | Op_mod -> "mod"
   | Op_and -> "and"
   | Op_or -> "or"
+  | Op_xor -> "xor"
   | Op_impl -> "=>"
-  | Op_not | Op_if | Op_neg | Op_neg_f ->
+  | Op_not | Op_if | Op_neg | Op_neg_f | Op_to_int | Op_to_real ->
     invalid_arg "lusmith: expected a binary operator"
 
 let precedence_op = function
   | Op_if -> 0
   | Op_impl -> 2
-  | Op_or -> 3
+  | Op_or | Op_xor -> 3
   | Op_and -> 4
   | Op_eq | Op_neq | Op_lt | Op_le | Op_gt | Op_ge -> 5
   | Op_not -> 6
   | Op_add | Op_add_f | Op_sub | Op_sub_f -> 7
   | Op_mul | Op_mul_f | Op_div | Op_div_f | Op_mod -> 8
   | Op_neg | Op_neg_f -> 9
+  | _ -> 10
 
 let precedence e =
   match e.texpr_desc with
@@ -137,6 +139,14 @@ and print_exp_body fmt e = match e.texpr_desc with
   | TE_op (Op_not, [e]) ->
     fprintf fmt "@[<hov 2>not@ %a@]"
       (print_exp_prec (precedence_op Op_not)) e
+
+  | TE_op (Op_to_int, [e]) ->
+    fprintf fmt "@[<hov 2>int(@ %a)@]"
+      (print_exp_prec (precedence_op Op_to_int)) e
+
+  | TE_op (Op_to_real, [e]) ->
+    fprintf fmt "@[<hov 2>real(@ %a)@]"
+      (print_exp_prec (precedence_op Op_to_real)) e
 
   | TE_arrow (l, r) ->
     fprintf fmt "@[<hov 2>%a@ -> %a@]"

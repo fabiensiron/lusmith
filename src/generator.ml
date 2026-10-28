@@ -13,13 +13,18 @@ module VarSet = Set.Make(struct
     let compare (v1, _) (v2, _) =  Int.compare v1.Ident.id v2.Ident.id
   end)
 
+module FunSet = Set.Make(struct
+    type t = Ident.t * Asttypes.base_ty list * Asttypes.base_ty list
+    let compare (n1, r1, p1) (n2, r2, p2) = compare (n1, r1, p1) (n2, r2, p2)
+  end)
+
 (* TODO: clocks *)
-(* TODO: node instanciation *)
 
 let identset = ref IdentSet.empty (* global generated identifiers *)
 let nodeidentset = ref IdentSet.empty (* globale node generated identifiers *)
 let rset = ref VarSet.empty (* identifiers that could be read *)
 let wset = ref VarSet.empty (* identifiers that could be written *)
+let fset = ref FunSet.empty
 let depmap = ref IdentMap.empty (* computed dependencies of each variables *)
 
 let max_depth = ref 20
@@ -29,15 +34,16 @@ let min_ident = ref 5
 let max_ident = ref 20
 let min_locals = ref 5
 let max_locals = ref 20
-let min_inputs = ref 5
-let max_inputs = ref 20
-let min_outputs = ref 5
-let max_outputs = ref 20
+let min_inputs = ref 1
+let max_inputs = ref 5
+let min_outputs = ref 1
+let max_outputs = ref 3
+let max_tuple_arity = ref 3
 
 type context = {
   (* TODO: add clocks *)
-  ty : Asttypes.base_ty;
-  var : string;
+  ty : Asttypes.ty;
+  targets : IdentSet.t;
   delayed : bool;
   initialized : bool;
 }
@@ -89,12 +95,21 @@ let get_deps name =
 
 let can_read ctxt var =
   let deps = get_deps var in
-  ctxt.delayed || (not (IdentSet.mem ctxt.var deps) && not (var = ctxt.var))
+  ctxt.delayed ||
+  IdentSet.for_all
+    (fun target -> target <> var && not @@ IdentSet.mem target deps)
+    ctxt.targets
+(*    (not (IdentSet.mem ctxt.var deps) && not (var = ctxt.var)) *)
 
 let var_candidates ctxt =
   List.filter
-    (fun var -> (snd var) == ctxt.ty && can_read ctxt (fst var).Ident.name)
+    (fun var -> [(snd var)] = ctxt.ty && can_read ctxt (fst var).Ident.name)
   @@ VarSet.elements !rset
+
+let fun_candidates ctxt =
+  List.filter
+    (fun (_, output_ty, _) -> output_ty = ctxt.ty )
+  @@ FunSet.elements !fset
 
 (* ************************************************************************** *)
 (*                        Identifiers and Types                               *)
@@ -118,30 +133,32 @@ let choose_ident =
 let choose_varset set =
   Rnd.choose_list_elt @@ VarSet.elements set
 
-(* ok *)
-let choose_type _ =
+let choose_base_type _ =
   [ Asttypes.Tint ; Asttypes.Treal ; Asttypes.Tbool ] |> Rnd.choose_list_elt
 
+let choose_type ctxt =
+  [ choose_base_type ctxt ]
+
 let choose_ordered_type _ =
-  [ Asttypes.Tint ; Asttypes.Treal ] |> Rnd.choose_list_elt
+  [ [ Asttypes.Tint ; Asttypes.Treal ] |> Rnd.choose_list_elt ]
 
 (* ************************************************************************** *)
 (*                               Expressions                                  *)
 (* ************************************************************************** *)
 
-(* ok *)
 let rec choose_expr_const ctxt _ _ =
   match ctxt.ty with
-  | Tbool ->
+  | [Tbool] ->
     Ast.TE_const (Asttypes.Cbool (Rnd.choose_bool ()))
-  | Tint ->
+  | [Tint] ->
     let n = Rnd.choose_int !max_int in
     if Rnd.choose_bool () then Ast.TE_const (Asttypes.Cint n)
     else Ast.TE_const (Asttypes.Cint (-n))
-  | Treal ->
+  | [Treal] ->
     let r = Rnd.choose_real !max_real in
     if Rnd.choose_bool () then Ast.TE_const (Asttypes.Creal r)
     else Ast.TE_const (Asttypes.Creal (-. r))
+  | _ -> failwith "unsupported"
 
 and choose_expr_ident ctxt candidates n : Typed_ast.t_expr_desc =
   match candidates with
@@ -151,13 +168,15 @@ and choose_expr_ident ctxt candidates n : Typed_ast.t_expr_desc =
     let var = Rnd.choose_list_elt candidates in
     let vname = (fst var).Ident.name in
     if not ctxt.delayed then
-      add_deps ctxt.var vname;
-    Ast.TE_ident (choose_ident ~id:vname 1 10 Ident.Stream)
+      IdentSet.iter (fun target -> add_deps target vname) ctxt.targets;
+    (*      add_deps ctxt.var vname; *)
+    (* Ast.TE_ident (choose_ident ~id:vname 1 10 Ident.Stream) *)
+    Ast.TE_ident (fst var)
 
 and choose_expr_op ctxt _candidates n =
   let expr_by_type =
     match ctxt.ty with
-    | Tint -> [
+    | [Tint] -> [
         (fun n ->
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
@@ -180,9 +199,13 @@ and choose_expr_op ctxt _candidates n =
            Ast.TE_op (Asttypes.Op_mod, [lhs; rhs]));
         (fun n ->
            let e = choose_expr ctxt @@ n - 1 in
-           Ast.TE_op (Asttypes.Op_neg, [e]))
+           Ast.TE_op (Asttypes.Op_neg, [e]));
+        (fun n ->
+           let ctxt = { ctxt with ty = [Asttypes.Treal] } in
+           let e = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_to_int, [e]));
       ]
-    | Tbool -> [
+    | [Tbool] -> [
         (fun n ->
            let exp = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_not, [exp]));
@@ -194,6 +217,14 @@ and choose_expr_op ctxt _candidates n =
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_or, [lhs; rhs]));
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_xor, [lhs; rhs]));
+        (fun n ->
+           let lhs = choose_expr ctxt @@ n - 1 in
+           let rhs = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_impl, [lhs; rhs]));
         (fun n ->
            let ty = choose_type () in
            let ctxt = { ctxt with ty } in
@@ -231,7 +262,7 @@ and choose_expr_op ctxt _candidates n =
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_ge, [lhs; rhs]));
       ]
-    | Treal -> [
+    | [Treal] -> [
         (fun n ->
            let e = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_neg_f, [e])) ;
@@ -251,13 +282,17 @@ and choose_expr_op ctxt _candidates n =
            let lhs = choose_expr ctxt @@ n - 1 in
            let rhs = choose_expr ctxt @@ n - 1 in
            Ast.TE_op (Asttypes.Op_div_f, [lhs; rhs]));
+        (fun n ->
+           let ctxt = { ctxt with ty = [Asttypes.Tint] } in
+           let e = choose_expr ctxt @@ n - 1 in
+           Ast.TE_op (Asttypes.Op_to_real, [e]));
       ]
+    | _ -> failwith "unsupported"
   in
   (Rnd.choose_list_elt @@ expr_by_type) n
 
 and choose_expr_if ctxt _candidates n =
-  let cond = choose_expr
-      { ctxt with ty = Asttypes.Tbool; var = ctxt.var  } @@ n - 1 in
+  let cond = choose_expr { ctxt with ty = [Asttypes.Tbool] } @@ n - 1 in
   let then_expr = choose_expr ctxt @@ n - 1 in
   let else_expr = choose_expr ctxt @@ n - 1 in
   Ast.TE_op (Asttypes.Op_if, [cond; then_expr; else_expr])
@@ -273,8 +308,25 @@ and choose_expr_pre ctxt _candidates n =
 and choose_expr_paren ctxt _candidates n =
   Ast.TE_paren (choose_expr ctxt @@ n - 1)
 
+and choose_expr_tuple ctxt _candidates n =
+  Ast.TE_tuple
+    (List.map (fun ty ->
+         choose_expr { ctxt with ty = [ty] } (n - 1)
+       ) ctxt.ty)
+
+and choose_expr_app ctxt _candidates n =
+  let (name, _outputs, inputs) =
+    Rnd.choose_list_elt @@ fun_candidates ctxt
+  in
+  Ast.TE_app
+    (name,
+     List.map (fun ty ->
+         choose_expr { ctxt with ty = [ty] } (n - 1)
+       ) inputs)
+
 and choose_expr ctxt n =
   let candidates = var_candidates ctxt in
+  let fun_candidates = fun_candidates ctxt in
   (* Printf.printf "Equation for %s\n" ctxt.var;
   List.iter (fun (ident, _) ->
       Printf.printf "%s, " ident.Ident.name
@@ -285,47 +337,93 @@ and choose_expr ctxt n =
       (Rnd.choose_list_elt @@
          if n <= 0 then
            match ctxt.ty with
-           | Asttypes.Tint -> [ choose_expr_const; choose_expr_ident; ]
-           | Asttypes.Tbool -> [ choose_expr_const; choose_expr_ident ; ]
-           | Asttypes.Treal -> [ choose_expr_const; choose_expr_ident ; ]
+           | [Asttypes.Tint] -> [ choose_expr_const; choose_expr_ident; ]
+           | [Asttypes.Tbool] -> [ choose_expr_const; choose_expr_ident ; ]
+           | [Asttypes.Treal] -> [ choose_expr_const; choose_expr_ident ; ]
+           | _ :: _ -> [ choose_expr_tuple ]
+           | _ -> failwith "Unsupported"
          else
            match ctxt.ty with
-           | Asttypes.Tint
-           | Asttypes.Treal ->
+           | [Asttypes.Tint]
+           | [Asttypes.Treal] ->
              if ctxt.initialized then
                if List.length candidates > 0 then
-                 [ choose_expr_const; choose_expr_ident; choose_expr_op;
-                   choose_expr_if ; choose_expr_arrow; choose_expr_pre;
-                   choose_expr_paren ]
+                 if List.length fun_candidates > 0 then
+                   [ choose_expr_const; choose_expr_ident; choose_expr_op;
+                     choose_expr_if ; choose_expr_arrow; choose_expr_pre;
+                     choose_expr_paren ; choose_expr_app ]
+                 else
+                   [ choose_expr_const; choose_expr_ident; choose_expr_op;
+                     choose_expr_if ; choose_expr_arrow; choose_expr_pre;
+                     choose_expr_paren ]
                else
-                 [ choose_expr_const; choose_expr_op;
-                   choose_expr_if ; choose_expr_arrow; choose_expr_pre;
-                   choose_expr_paren ]
+                 if List.length fun_candidates > 0 then
+                   [ choose_expr_const; choose_expr_op;
+                     choose_expr_if ; choose_expr_arrow; choose_expr_pre;
+                     choose_expr_paren ; choose_expr_app ]
+                 else
+                   [ choose_expr_const; choose_expr_op;
+                     choose_expr_if ; choose_expr_arrow; choose_expr_pre;
+                     choose_expr_paren ]
              else
                if List.length candidates > 0 then
-                 [ choose_expr_const; choose_expr_ident; choose_expr_op;
-                   choose_expr_if ; choose_expr_arrow ; choose_expr_paren ]
+                 if List.length fun_candidates > 0 then
+                   [ choose_expr_const; choose_expr_ident; choose_expr_op;
+                     choose_expr_if ; choose_expr_arrow ; choose_expr_paren;
+                     choose_expr_app ]
+                 else
+                   [ choose_expr_const; choose_expr_ident; choose_expr_op;
+                     choose_expr_if ; choose_expr_arrow ; choose_expr_paren ]
                else
-                 [ choose_expr_const; choose_expr_op; choose_expr_paren ;
-                   choose_expr_if ; choose_expr_arrow ]
-           | Asttypes.Tbool ->
+                 if List.length fun_candidates > 0 then
+                   [ choose_expr_const; choose_expr_op; choose_expr_paren ;
+                     choose_expr_if ; choose_expr_arrow ; choose_expr_app ]
+                 else
+                   [ choose_expr_const; choose_expr_op; choose_expr_paren ;
+                     choose_expr_if ; choose_expr_arrow ]
+           | [Asttypes.Tbool] ->
              if ctxt.initialized then
                if List.length candidates > 0 then
-                 [ choose_expr_const; choose_expr_ident ; choose_expr_arrow;
-                   choose_expr_if ; choose_expr_pre; choose_expr_op ;
-                   choose_expr_paren ]
+                 if List.length fun_candidates > 0 then
+                   [ choose_expr_const; choose_expr_ident ; choose_expr_arrow;
+                     choose_expr_if ; choose_expr_pre; choose_expr_op ;
+                     choose_expr_paren ; choose_expr_app ]
+                 else
+                   [ choose_expr_const; choose_expr_ident ; choose_expr_arrow;
+                     choose_expr_if ; choose_expr_pre; choose_expr_op ;
+                     choose_expr_paren ]
                else
-                 [ choose_expr_const; choose_expr_arrow; choose_expr_if ;
-                   choose_expr_pre; choose_expr_op ; choose_expr_paren ]
+                 if List.length fun_candidates > 0 then
+                   [ choose_expr_const; choose_expr_arrow; choose_expr_if ;
+                     choose_expr_pre; choose_expr_op ; choose_expr_paren ;
+                     choose_expr_app ]
+                 else
+                   [ choose_expr_const; choose_expr_arrow; choose_expr_if ;
+                     choose_expr_pre; choose_expr_op ; choose_expr_paren ]
              else
                if List.length candidates > 0 then
-                 [ choose_expr_const; choose_expr_op ; choose_expr_ident ;
-                   choose_expr_if ; choose_expr_arrow ; choose_expr_paren ]
+                 if List.length fun_candidates > 0 then
+                   [ choose_expr_const; choose_expr_op ; choose_expr_ident ;
+                     choose_expr_if ; choose_expr_arrow ; choose_expr_paren ;
+                     choose_expr_app ]
+                 else
+                   [ choose_expr_const; choose_expr_op ; choose_expr_ident ;
+                     choose_expr_if ; choose_expr_arrow ; choose_expr_paren ]
                else
-                 [ choose_expr_const; choose_expr_if ; choose_expr_op ;
-                   choose_expr_arrow; choose_expr_paren ]
+                 if List.length fun_candidates > 0 then
+                   [ choose_expr_const; choose_expr_if ; choose_expr_op ;
+                     choose_expr_arrow; choose_expr_paren ; choose_expr_app ]
+                 else
+                   [ choose_expr_const; choose_expr_if ; choose_expr_op ;
+                     choose_expr_arrow; choose_expr_paren ]
+           | _ :: _ ->
+             if List.length fun_candidates > 0 then
+               [ choose_expr_if ; choose_expr_paren ; choose_expr_app]
+             else
+               [ choose_expr_if ; choose_expr_paren ]
+           | _ -> failwith "Unsupported"
       ) ctxt candidates n;
-    texpr_type = [ctxt.ty];
+    texpr_type = ctxt.ty;
     texpr_loc = loc ();
   }
 
@@ -343,16 +441,30 @@ and choose_expr ctxt n =
 (*                               Equations                                    *)
 (* ************************************************************************** *)
 
+let choose_vars available arity =
+  let rec loop available n =
+    if n = 0 then []
+    else
+      let var = choose_varset available in
+      var :: loop (VarSet.remove var available) (n - 1)
+  in
+  loop available arity
+
 let choose_patt () =
-  let var = choose_varset !wset in
-  wset := VarSet.remove var !wset;
-  let ty = (snd var) in
-  let vname = (fst var).Ident.name in
+  let limit = min !max_tuple_arity (VarSet.cardinal !wset) in
+  let arity = if limit <= 0 then 1 else (Rnd.choose_int limit) + 1 in
+  let vars = choose_vars !wset arity in
+  List.iter (fun v -> wset := VarSet.remove v !wset) vars;
+  let ty = List.map snd vars in
+  let targets =
+    List.fold_left
+      (fun acc (id, _) -> IdentSet.add id.Ident.name acc)
+      IdentSet.empty vars in
   (Ast.{
-      tpatt_desc = [ (fst var) ];
-      tpatt_type = [ (snd var) ];
-      tpatt_loc = loc ()
-    }, { ty =  ty; var = vname ; delayed = false ; initialized = false })
+      tpatt_desc = List.map fst vars;
+      tpatt_type = ty;
+      tpatt_loc = loc ();
+    }, { ty =  ty; targets = targets ; delayed = false ; initialized = false })
 
 let choose_equation () =
   let (patt, ctxt) = choose_patt () in
@@ -380,7 +492,7 @@ let choose_equations () =
 let keywords = [ "or" ; "and" ; "if" ; "end" ; "of" ; "fi" ; "any" ]
 
 let rec choose_declaration ~writable () =
-  let typ = choose_type () in
+  let typ = choose_base_type () in
   let ident = (choose_ident !min_ident !max_ident Ident.Stream, typ) in
   (* fresh_ident "v" Ident.Stream in *)
   if IdentSet.mem (fst ident).name !identset || List.mem (fst ident).name keywords then
@@ -408,6 +520,7 @@ let check_configuration () =
   if !min_outputs < 1 then invalid_arg "lusmith: at least one output is required";
   check_range "locals" !min_locals !max_locals;
   if !max_depth < 0 then invalid_arg "lusmith: negative max depth";
+  if !max_tuple_arity < 1 then invalid_arg "lusmith: invalid max tuple arity";
   if !max_int <= 0 then invalid_arg "lusmith: max_int must be positive"
 
 let rec choose_node_ident () =
@@ -429,6 +542,7 @@ let choose_node () =
   let locals = Rnd.choose_list (choose_declaration ~writable:true) !min_locals !max_locals in
   let equations = choose_equations () in
   (* pp_deps (); *)
+  fset := FunSet.add (ident, List.map snd outputs, List.map snd inputs) !fset;
   Ast.{
     tn_name = ident;
     tn_input = inputs;
@@ -442,4 +556,5 @@ let choose_file min max =
   check_range "nodes" min max;
   check_configuration ();
   nodeidentset := IdentSet.empty;
-  Rnd.choose_list choose_node min max;
+  fset := FunSet.empty;
+  Rnd.choose_list choose_node min max |> List.rev;

@@ -45,7 +45,7 @@ let () =
   ignore file;
   try
     Rnd.init ();
-    let ast = Generator.choose_file 1 5 in
+    let ast = Generator.choose_file 10 20 in
     Typed_ast_printer.print_node_list_std ast;
     exit 0
   with
