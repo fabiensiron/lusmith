@@ -20,8 +20,14 @@ module FunSet = Set.Make(struct
 
 (* TODO: clocks *)
 
-let identset = ref IdentSet.empty (* global generated identifiers *)
+(* parameters *)
+let enable_fby = ref true
+let enable_pre = ref false
+let enable_globals = ref false
+
+let identset = ref IdentSet.empty (* node generated identifiers *)
 let nodeidentset = ref IdentSet.empty (* globale node generated identifiers *)
+let globalidentset = ref VarSet.empty (* global generated identifiers *)
 let rset = ref VarSet.empty (* identifiers that could be read *)
 let wset = ref VarSet.empty (* identifiers that could be written *)
 let fset = ref FunSet.empty (* previously generated nodes *)
@@ -51,8 +57,11 @@ type context = {
 let loc () = Lexing.dummy_pos, Lexing.dummy_pos
 
 let reset_environment () =
-  identset := IdentSet.empty;
-  rset := VarSet.empty;
+  identset :=
+    VarSet.fold
+      (fun (id, _) acc -> IdentSet.add id.Ident.name acc)
+      !globalidentset IdentSet.empty;
+  rset := !globalidentset;
   wset := VarSet.empty;
   depmap := IdentMap.empty
 
@@ -232,6 +241,12 @@ and choose_expr_arrow ctxt _candidates n =
 and choose_expr_pre ctxt _candidates n =
   Ast.TE_pre (choose_expr { ctxt with delayed = true } @@ n - 1)
 
+and choose_expr_fby ctxt _candidates n =
+  Ast.TE_fby (
+    choose_expr { ctxt with initialized = false } @@ n- 1,
+    choose_expr { ctxt with initialized = false; delayed = true} @@ n - 1
+  )
+
 and choose_expr_paren ctxt _candidates n =
   Ast.TE_paren (choose_expr ctxt @@ n - 1)
 
@@ -270,12 +285,14 @@ and choose_expr ctxt n =
   in
   (* add temporal operators *)
   let generators =
-    if n > 0 then
-      if ctxt.initialized then (choose_expr_pre) :: (choose_expr_arrow) :: generators
-      else (choose_expr_arrow) :: generators
-    else
-      generators
+    if n > 0 then (choose_expr_arrow) :: generators
+    else generators
   in
+  let generators =
+    if n > 0 && ctxt.initialized && !enable_pre then choose_expr_pre :: generators
+    else generators
+  in
+  let generators = if !enable_fby && n > 0 then (choose_expr_fby) :: generators else generators in
   (* add variable generator *)
   let generators =
     if var_candidates <> [] then (choose_expr_ident) :: generators
@@ -405,9 +422,33 @@ let choose_node () =
     tn_loc = loc ();
   }
 
+let choose_glob () =
+  reset_environment ();
+  let (id, ty) as var = choose_declaration ~writable:false () in
+  globalidentset := VarSet.add var !globalidentset;
+  let ctxt = { ty = [ty]; targets = IdentSet.singleton id.Ident.name ;
+               delayed = false ; initialized = false } in
+  let value = choose_expr_const ctxt [] 0 in
+  Ast.{
+    tglob_name = id;
+    tglob_type = ty;
+    tglob_expr = Ast.{
+        texpr_desc = value;
+        texpr_type = ctxt.ty;
+        texpr_loc = loc (); };
+    tglob_loc = loc ();
+  }
+
+let choose_decl () =
+  if Rnd.choose_bool () && !enable_globals then
+    Ast.TD_global (choose_glob ())
+  else
+    Ast.TD_node (choose_node ())
+
 let choose_file min max =
   check_range "nodes" min max;
   check_configuration ();
   nodeidentset := IdentSet.empty;
+  globalidentset := VarSet.empty;
   fset := FunSet.empty;
-  Rnd.choose_list choose_node min max |> List.rev;
+  Rnd.choose_list choose_decl min max |> List.rev;

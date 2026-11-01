@@ -102,6 +102,17 @@ let precedence e =
 let rec print_exp fmt e =
   print_exp_prec 0 fmt e
 
+and print_fby_arg fmt e =
+  match e.texpr_desc with
+  | TE_const _
+  | TE_ident _
+  | TE_app _
+  | TE_prim _
+  | TE_paren _ ->
+    print_exp fmt e
+  | _ ->
+    fprintf fmt "(%a)" print_exp e
+
 and print_exp_prec min_prec fmt e =
   if precedence e < min_prec then
     fprintf fmt "(@[%a@])" print_exp_body e
@@ -152,6 +163,11 @@ and print_exp_body fmt e = match e.texpr_desc with
     fprintf fmt "@[<hov 2>%a@ -> %a@]"
       (print_exp_prec 2) l
       (print_exp_prec 2) r
+
+  | TE_fby (e1, e2) ->
+    fprintf fmt "@[<hov 2>%a@ fby %a@]"
+      (print_fby_arg) e1
+      (print_fby_arg) e2
 
   | TE_pre e ->
     fprintf fmt "@[<hov 2>pre@ %a@]"
@@ -220,6 +236,17 @@ let print_node fmt nd =
       print_local_dec_list nd.tn_local
       print_eq_list nd.tn_equs
 
+let print_const fmt glob =
+  fprintf fmt "@[<v 0>const %a: %a = %a;@,@]"
+    Ident.print glob.tglob_name
+    print_base_type glob.tglob_type
+    print_exp glob.tglob_expr
+
+let print_decl fmt decl =
+  match decl with
+  | TD_global g -> print_const fmt g
+  | TD_node n -> print_node fmt n
+
 let print_node_list_std ndl =
-  List.iter (fun nd -> Format.printf "%a@,@," print_node nd) ndl;
+  List.iter (fun nd -> Format.printf "%a@,@," print_decl nd) ndl;
   Format.printf "@."

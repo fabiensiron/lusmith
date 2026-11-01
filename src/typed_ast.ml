@@ -18,6 +18,7 @@ and t_expr_desc =
   | TE_prim of Ident.t * t_expr list
   | TE_arrow of t_expr * t_expr
   | TE_pre of t_expr
+  | TE_fby of t_expr * t_expr
   | TE_tuple of t_expr list
 
 type t_patt =
@@ -36,5 +37,17 @@ type t_node =
       tn_local: typed_var list;
       tn_equs: t_equation list;
       tn_loc: location; }
+
+type t_global =
+  {
+    tglob_name: Ident.t;
+    tglob_type: base_ty;
+    tglob_expr: t_expr;
+    tglob_loc: location;
+  }
+
+type t_decl =
+  | TD_node of t_node
+  | TD_global of t_global
 
 type t_file = t_node list
