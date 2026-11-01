@@ -8,22 +8,29 @@
 module Ast = Typed_ast
 module IdentSet = Set.Make(String)
 module IdentMap = Map.Make(String)
+
+type fkind =
+  | Fkind_stateful
+  | Fkind_stateless
+
 module VarSet = Set.Make(struct
     type t = Typed_ast.typed_var
     let compare (v1, _) (v2, _) =  Int.compare v1.Ident.id v2.Ident.id
   end)
 
 module FunSet = Set.Make(struct
-    type t = Ident.t * Asttypes.base_ty list * Asttypes.base_ty list
+    type t = Ident.t * Asttypes.base_ty list * Asttypes.base_ty list * fkind
     let compare = compare
   end)
 
 (* TODO: clocks *)
 
 (* parameters *)
-let enable_fby = ref true
-let enable_pre = ref false
-let enable_globals = ref false
+let enable_fby = ref false
+let enable_pre = ref true
+let enable_globals = ref true
+let enable_excludes = ref true
+let enable_functions = ref true
 
 let identset = ref IdentSet.empty (* node generated identifiers *)
 let nodeidentset = ref IdentSet.empty (* globale node generated identifiers *)
@@ -45,6 +52,7 @@ let max_inputs = ref 5
 let min_outputs = ref 1
 let max_outputs = ref 3
 let max_tuple_arity = ref 3
+let max_exclusion_arity = ref 5
 
 type context = {
   (* TODO: add clocks *)
@@ -52,7 +60,17 @@ type context = {
   targets : IdentSet.t;
   delayed : bool;
   initialized : bool;
+  stateless : bool;
 }
+
+let empty_context =
+  {
+    ty = [] ;
+    targets = IdentSet.empty ;
+    delayed = false ;
+    initialized = false ;
+    stateless = false ;
+  }
 
 let loc () = Lexing.dummy_pos, Lexing.dummy_pos
 
@@ -116,7 +134,8 @@ let var_candidates ctxt =
 
 let fun_candidates ctxt =
   List.filter
-    (fun (_, outputs_ty, _) -> outputs_ty = ctxt.ty )
+    (fun (_, outputs_ty, _, fkind) ->
+       outputs_ty = ctxt.ty && (fkind = Fkind_stateless || not ctxt.stateless))
   @@ FunSet.elements !fset
 
 (* ************************************************************************** *)
@@ -190,6 +209,12 @@ and choose_expr_op ctxt _candidates n =
     let rhs = choose_expr ctxt @@ n - 1 in
     Ast.TE_op (op, [lhs; rhs])
   in
+  let nary op ty max_arity n =
+    let arity = 2 + (Rnd.choose_int @@ max_arity - 1) in
+    let ctxt = { ctxt with ty } in
+    let args = List.init arity (fun _ -> choose_expr ctxt @@ n - 1) in
+    Ast.TE_op (op, args)
+  in
   let comparison op fty n = binary op (fty ()) n in
   let operators =
     match ctxt.ty with
@@ -225,6 +250,11 @@ and choose_expr_op ctxt _candidates n =
       ]
     | _ -> invalid_arg "lusmith: expected scalar type in choose_expr_op"
   in
+  let operators =
+    if !enable_excludes && ctxt.ty = [Tbool] then
+      (nary Asttypes.Op_excludes [Tbool] !max_exclusion_arity)::operators
+    else operators
+  in
   (Rnd.choose_list_elt operators) n
 
 and choose_expr_if ctxt _candidates n =
@@ -257,7 +287,7 @@ and choose_expr_tuple ctxt _candidates n =
        ) ctxt.ty)
 
 and choose_expr_app ctxt _candidates n =
-  let (name, _outputs, inputs) =
+  let (name, _outputs, inputs, _) =
     Rnd.choose_list_elt @@ fun_candidates ctxt
   in
   Ast.TE_app
@@ -285,14 +315,19 @@ and choose_expr ctxt n =
   in
   (* add temporal operators *)
   let generators =
-    if n > 0 then (choose_expr_arrow) :: generators
+    if n > 0 && not ctxt.stateless then (choose_expr_arrow) :: generators
     else generators
   in
   let generators =
-    if n > 0 && ctxt.initialized && !enable_pre then choose_expr_pre :: generators
+    if n > 0 && ctxt.initialized && !enable_pre && not ctxt.stateless then
+      choose_expr_pre :: generators
     else generators
   in
-  let generators = if !enable_fby && n > 0 then (choose_expr_fby) :: generators else generators in
+  let generators =
+    if !enable_fby && n > 0 && not ctxt.stateless then
+      (choose_expr_fby) :: generators
+    else generators
+  in
   (* add variable generator *)
   let generators =
     if var_candidates <> [] then (choose_expr_ident) :: generators
@@ -322,7 +357,7 @@ let choose_vars available arity =
   in
   loop available arity
 
-let choose_patt () =
+let choose_patt ctxt =
   let limit = min !max_tuple_arity (VarSet.cardinal !wset) in
   let arity = if limit <= 0 then 1 else (Rnd.choose_int limit) + 1 in
   let vars = choose_vars !wset arity in
@@ -332,14 +367,15 @@ let choose_patt () =
     List.fold_left
       (fun acc (id, _) -> IdentSet.add id.Ident.name acc)
       IdentSet.empty vars in
+  let ctxt = { ctxt with ty; targets } in
   (Ast.{
       tpatt_desc = List.map fst vars;
       tpatt_type = ty;
       tpatt_loc = loc ();
-    }, { ty =  ty; targets = targets ; delayed = false ; initialized = false })
+    }, ctxt)
 
-let choose_equation () =
-  let (patt, ctxt) = choose_patt () in
+let choose_equation ctxt () =
+  let (patt, ctxt) = choose_patt ctxt in
   let expr = choose_expr { ctxt with delayed = false ; initialized = false } !max_depth in
   Ast.{
     teq_patt = patt;
@@ -352,10 +388,10 @@ let rec choose_list_while cond f =
     let elt = f () in elt :: choose_list_while cond f
   else []
 
-let choose_equations () =
+let choose_equations ctxt =
   choose_list_while
     (fun () -> VarSet.cardinal !wset > 0)
-    choose_equation
+    (choose_equation ctxt)
 
 (* ************************************************************************** *)
 (*                         Declarations and Nodes                             *)
@@ -404,15 +440,17 @@ let rec choose_node_ident () =
       ident
     end
 
-let choose_node () =
+let choose_node ?(stateless = false) () =
   reset_environment ();
   let ident = choose_node_ident () in
   let inputs = Rnd.choose_list (choose_declaration ~writable:false) !min_inputs !max_inputs in
   let outputs = Rnd.choose_list (choose_declaration ~writable:true) !min_outputs !max_outputs in
   let locals = Rnd.choose_list (choose_declaration ~writable:true) !min_locals !max_locals in
-  let equations = choose_equations () in
+  let ctxt = { empty_context with stateless } in
+  let equations = choose_equations ctxt in
   (* pp_deps (); *)
-  fset := FunSet.add (ident, List.map snd outputs, List.map snd inputs) !fset;
+  let fkind = if stateless then Fkind_stateless else Fkind_stateful in
+  fset := FunSet.add (ident, List.map snd outputs, List.map snd inputs, fkind) !fset;
   Ast.{
     tn_name = ident;
     tn_input = inputs;
@@ -426,8 +464,8 @@ let choose_glob () =
   reset_environment ();
   let (id, ty) as var = choose_declaration ~writable:false () in
   globalidentset := VarSet.add var !globalidentset;
-  let ctxt = { ty = [ty]; targets = IdentSet.singleton id.Ident.name ;
-               delayed = false ; initialized = false } in
+  let ctxt = {
+    empty_context with ty = [ty]; targets = IdentSet.singleton id.Ident.name } in
   let value = choose_expr_const ctxt [] 0 in
   Ast.{
     tglob_name = id;
@@ -440,10 +478,17 @@ let choose_glob () =
   }
 
 let choose_decl () =
-  if Rnd.choose_bool () && !enable_globals then
-    Ast.TD_global (choose_glob ())
-  else
+  if Rnd.choose_bool () || not (!enable_globals || !enable_functions) then
     Ast.TD_node (choose_node ())
+  else
+    if not !enable_globals then
+      Ast.TD_function (choose_node ~stateless:true ())
+    else if not !enable_functions then
+      Ast.TD_global (choose_glob ())
+    else if Rnd.choose_bool () then
+      Ast.TD_global (choose_glob ())
+    else
+      Ast.TD_function (choose_node ~stateless:true ())
 
 let choose_file min max =
   check_range "nodes" min max;

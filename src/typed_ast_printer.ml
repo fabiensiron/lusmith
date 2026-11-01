@@ -77,7 +77,7 @@ let print_op = function
   | Op_or -> "or"
   | Op_xor -> "xor"
   | Op_impl -> "=>"
-  | Op_not | Op_if | Op_neg | Op_neg_f | Op_to_int | Op_to_real ->
+  | Op_not | Op_if | Op_neg | Op_neg_f | Op_to_int | Op_to_real | Op_excludes ->
     invalid_arg "lusmith: expected a binary operator"
 
 let precedence_op = function
@@ -129,6 +129,9 @@ and print_exp_body fmt e = match e.texpr_desc with
       print_exp c
       print_exp e1
       print_exp e2
+
+  | TE_op (Op_excludes, args) ->
+    fprintf fmt "#(@[<hov>%a@])" print_arg_list args
 
   | TE_op (op, [e1; e2]) ->
     let p = precedence_op op in
@@ -236,6 +239,24 @@ let print_node fmt nd =
       print_local_dec_list nd.tn_local
       print_eq_list nd.tn_equs
 
+let print_function fmt nd =
+  match nd.tn_local with
+  | [] ->
+    fprintf fmt
+      "@[<v 0>function %a(@[<hov>%a@])@,returns (@,@[<hov 2>  %a@]@,);@,let@,@[<v 2>  %a@]@,tel@]"
+      Ident.print nd.tn_name
+      print_var_dec_list nd.tn_input
+      print_var_dec_list nd.tn_output
+      print_eq_list nd.tn_equs
+  | _ ->
+    fprintf fmt
+      "@[<v 0>function %a(@[<hov>%a@])@,returns (@,@[<hov 2>  %a@]@,);@,var@,@[<v 2>  %a@]@,let@,@[<v 2>  %a@]@,tel@,@]"
+      Ident.print nd.tn_name
+      print_var_dec_list nd.tn_input
+      print_var_dec_list nd.tn_output
+      print_local_dec_list nd.tn_local
+      print_eq_list nd.tn_equs
+
 let print_const fmt glob =
   fprintf fmt "@[<v 0>const %a: %a = %a;@,@]"
     Ident.print glob.tglob_name
@@ -245,6 +266,7 @@ let print_const fmt glob =
 let print_decl fmt decl =
   match decl with
   | TD_global g -> print_const fmt g
+  | TD_function f -> print_function fmt f
   | TD_node n -> print_node fmt n
 
 let print_node_list_std ndl =

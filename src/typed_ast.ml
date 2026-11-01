@@ -48,6 +48,7 @@ type t_global =
 
 type t_decl =
   | TD_node of t_node
+  | TD_function of t_node
   | TD_global of t_global
 
 type t_file = t_node list

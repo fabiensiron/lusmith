@@ -18,6 +18,6 @@ type op =
   | Op_add | Op_sub | Op_mul | Op_div | Op_mod | Op_neg
   | Op_add_f | Op_sub_f | Op_mul_f | Op_div_f | Op_neg_f
   | Op_not
-  | Op_and | Op_or | Op_impl | Op_xor
+  | Op_and | Op_or | Op_impl | Op_xor | Op_excludes
   | Op_if
   | Op_to_int | Op_to_real
