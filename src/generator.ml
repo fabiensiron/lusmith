@@ -15,7 +15,7 @@ type fkind =
 
 module VarSet = Set.Make(struct
     type t = Typed_ast.typed_var
-    let compare (v1, _) (v2, _) =  Int.compare v1.Ident.id v2.Ident.id
+    let compare (v1, _, c1) (v2, _, c2) =  compare (v1.Ident.id, c1) (v2.Ident.id, c2)
   end)
 
 module FunSet = Set.Make(struct
@@ -23,14 +23,13 @@ module FunSet = Set.Make(struct
     let compare = compare
   end)
 
-(* TODO: clocks *)
-
 (* parameters *)
 let enable_fby = ref false
 let enable_pre = ref true
 let enable_globals = ref true
 let enable_excludes = ref true
 let enable_functions = ref true
+let enable_clocks = ref true
 
 let identset = ref IdentSet.empty (* node generated identifiers *)
 let nodeidentset = ref IdentSet.empty (* globale node generated identifiers *)
@@ -55,7 +54,7 @@ let max_tuple_arity = ref 3
 let max_exclusion_arity = ref 5
 
 type context = {
-  (* TODO: add clocks *)
+  clk : Ast.t_clock ;
   ty : Asttypes.ty;
   targets : IdentSet.t;
   delayed : bool;
@@ -65,6 +64,7 @@ type context = {
 
 let empty_context =
   {
+    clk = Ast.TC_base ;
     ty = [] ;
     targets = IdentSet.empty ;
     delayed = false ;
@@ -77,7 +77,7 @@ let loc () = Lexing.dummy_pos, Lexing.dummy_pos
 let reset_environment () =
   identset :=
     VarSet.fold
-      (fun (id, _) acc -> IdentSet.add id.Ident.name acc)
+      (fun (id, _, _) acc -> IdentSet.add id.Ident.name acc)
       !globalidentset IdentSet.empty;
   rset := !globalidentset;
   wset := VarSet.empty;
@@ -129,7 +129,10 @@ let can_read ctxt var =
 
 let var_candidates ctxt =
   List.filter
-    (fun (id, ty) -> [ty] = ctxt.ty && can_read ctxt id.Ident.name)
+    (fun (id, ty, clk) ->
+       [ty] = ctxt.ty &&
+       can_read ctxt id.Ident.name &&
+       clk = ctxt.clk)
   @@ VarSet.elements !rset
 
 let fun_candidates ctxt =
@@ -137,6 +140,14 @@ let fun_candidates ctxt =
     (fun (_, outputs_ty, _, fkind) ->
        outputs_ty = ctxt.ty && (fkind = Fkind_stateless || not ctxt.stateless))
   @@ FunSet.elements !fset
+
+let clock_candidates ctxt =
+  List.filter
+    (fun (id, ty, clk) ->
+       [ty] = [Asttypes.Tbool] &&
+       can_read ctxt id.Ident.name &&
+       ctxt.clk = clk)
+    @@ VarSet.elements !rset
 
 (* ************************************************************************** *)
 (*                        Identifiers and Types                               *)
@@ -192,11 +203,11 @@ and choose_expr_ident ctxt candidates n : Typed_ast.t_expr_desc =
   | [] ->
     choose_expr_const ctxt candidates n (* fallback on const if we don't found a var *)
   | _ ->
-    let var = Rnd.choose_list_elt candidates in
-    let vname = (fst var).Ident.name in
+    let (var, _, _) = Rnd.choose_list_elt candidates in
+    let vname = var.Ident.name in
     if not ctxt.delayed then
       IdentSet.iter (fun target -> add_deps target vname) ctxt.targets;
-    Ast.TE_ident (fst var)
+    Ast.TE_ident var
 
 and choose_expr_op ctxt _candidates n =
   let unary op ty n =
@@ -286,6 +297,26 @@ and choose_expr_tuple ctxt _candidates n =
          choose_expr { ctxt with ty = [ty] } (n - 1)
        ) ctxt.ty)
 
+and choose_expr_merge ctxt _candidates n =
+  match clock_candidates ctxt with
+  | [] -> failwith "could not find any clock candidates"
+  | candidates ->
+    let (var, _, _) = Rnd.choose_list_elt candidates in
+    let vname = var.Ident.name in
+    if not ctxt.delayed then
+      IdentSet.iter (fun target -> add_deps target vname) ctxt.targets;
+    Ast.TE_merge
+      (var,
+       choose_expr { ctxt with clk = Ast.TC_on (ctxt.clk, var, true)  } @@ n - 1,
+       choose_expr { ctxt with clk = Ast.TC_on (ctxt.clk, var, false) } @@ n - 1)
+
+and choose_expr_when ctxt _candidates n =
+  match ctxt.clk with
+  | Ast.TC_base -> failwith "Could not use when for base clock"
+  | Ast.TC_on (parent_clk, var, positive) ->
+    let ctxt = { ctxt with clk = parent_clk } in
+    Ast.TE_when (choose_expr ctxt @@ n - 1, var, positive)
+
 and choose_expr_app ctxt _candidates n =
   let (name, _outputs, inputs, _) =
     Rnd.choose_list_elt @@ fun_candidates ctxt
@@ -299,6 +330,7 @@ and choose_expr_app ctxt _candidates n =
 and choose_expr ctxt n =
   let var_candidates = var_candidates ctxt in
   let fun_candidates = fun_candidates ctxt in
+  let clk_candidates = clock_candidates ctxt in
   (* core generators *)
   let generators =
     if n <= 0 then
@@ -338,6 +370,15 @@ and choose_expr ctxt n =
     if n > 0 && fun_candidates <> [] then (choose_expr_app) :: generators
     else generators
   in
+  (* add clock operators *)
+  let generators =
+    if n > 0 && clk_candidates <> [] then choose_expr_merge::generators
+    else generators
+  in
+  let generators =
+    if ctxt.clk <> Ast.TC_base then choose_expr_when::generators
+    else generators
+  in
   Ast.{
     texpr_desc = (Rnd.choose_list_elt generators) ctxt var_candidates n;
     texpr_type = ctxt.ty;
@@ -362,14 +403,14 @@ let choose_patt ctxt =
   let arity = if limit <= 0 then 1 else (Rnd.choose_int limit) + 1 in
   let vars = choose_vars !wset arity in
   List.iter (fun v -> wset := VarSet.remove v !wset) vars;
-  let ty = List.map snd vars in
+  let ty = List.map (fun (_,ty,_) -> ty) vars in
   let targets =
     List.fold_left
-      (fun acc (id, _) -> IdentSet.add id.Ident.name acc)
+      (fun acc (id, _, _) -> IdentSet.add id.Ident.name acc)
       IdentSet.empty vars in
   let ctxt = { ctxt with ty; targets } in
   (Ast.{
-      tpatt_desc = List.map fst vars;
+      tpatt_desc = List.map (fun (v,_,_) -> v) vars;
       tpatt_type = ty;
       tpatt_loc = loc ();
     }, ctxt)
@@ -397,21 +438,22 @@ let choose_equations ctxt =
 (*                         Declarations and Nodes                             *)
 (* ************************************************************************** *)
 
-let keywords = [ "or" ; "and" ; "if" ; "end" ; "of" ; "fi" ; "any" ; "at" ]
+let keywords = [ "or" ; "and" ; "if" ; "end" ; "of" ; "fi" ; "any" ; "at" ; "in" ]
 
 let rec choose_declaration ~writable () =
   let typ = choose_base_type () in
-  let ident = (choose_ident !min_ident !max_ident Ident.Stream, typ) in
-  if IdentSet.mem (fst ident).name !identset || List.mem (fst ident).name keywords then
+  let clk = Ast.TC_base in
+  let ident = choose_ident !min_ident !max_ident Ident.Stream in
+  if IdentSet.mem ident.name !identset || List.mem ident.name keywords then
     choose_declaration ~writable ()
   else
     begin
-      identset := IdentSet.add (fst ident).name !identset;
-      rset := VarSet.add ident !rset;
+      let var = (ident, typ, clk) in
+      identset := IdentSet.add ident.name !identset;
+      rset := VarSet.add var !rset;
       if writable then
-        wset := VarSet.add ident !wset;
-
-      ident
+        wset := VarSet.add var !wset;
+      var
     end
 
 let check_range name min max =
@@ -450,7 +492,7 @@ let choose_node ?(stateless = false) () =
   let equations = choose_equations ctxt in
   (* pp_deps (); *)
   let fkind = if stateless then Fkind_stateless else Fkind_stateful in
-  fset := FunSet.add (ident, List.map snd outputs, List.map snd inputs, fkind) !fset;
+  fset := FunSet.add (ident, List.map (fun (_,t,_) -> t) outputs, List.map (fun (_,t,_) -> t) inputs, fkind) !fset;
   Ast.{
     tn_name = ident;
     tn_input = inputs;
@@ -462,7 +504,7 @@ let choose_node ?(stateless = false) () =
 
 let choose_glob () =
   reset_environment ();
-  let (id, ty) as var = choose_declaration ~writable:false () in
+  let (id, ty, _clk) as var = choose_declaration ~writable:false () in
   globalidentset := VarSet.add var !globalidentset;
   let ctxt = {
     empty_context with ty = [ty]; targets = IdentSet.singleton id.Ident.name } in

@@ -50,7 +50,7 @@ let print_base_type fmt = function
   | Tint -> pp_print_string fmt "int"
   | Treal -> pp_print_string fmt "real"
 
-let print_var_dec fmt (name, ty) =
+let print_var_dec fmt (name, ty, _clk) =
   fprintf fmt "%a: %a" Ident.print name print_base_type ty
 
 let print_var_dec_list fmt vars =
@@ -175,6 +175,21 @@ and print_exp_body fmt e = match e.texpr_desc with
   | TE_pre e ->
     fprintf fmt "@[<hov 2>pre@ %a@]"
       (print_exp_prec 9) e
+
+  | TE_when (e, c, positive) ->
+    if positive then
+      fprintf fmt "(%a when %a)"
+        print_exp e Ident.print c
+    else
+      fprintf fmt "(%a when not %a)"
+        print_exp e Ident.print c
+
+  | TE_merge (c, e1, e2) ->
+    fprintf fmt
+      "(merge %a (true -> %a) (false -> %a))"
+      Ident.print c
+      print_exp e1
+      print_exp e2
 
   | TE_app (name, e_list) | TE_prim (name, e_list) ->
       fprintf fmt "%a(@[<hov 2>%a@])"

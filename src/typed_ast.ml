@@ -2,7 +2,11 @@
 
 open Asttypes
 
-type typed_var = Ident.t * base_ty
+type t_clock =
+  | TC_base
+  | TC_on of t_clock * Ident.t * bool
+
+type typed_var = Ident.t * base_ty * t_clock
 
 type t_expr =
     { texpr_desc: t_expr_desc;
@@ -19,6 +23,8 @@ and t_expr_desc =
   | TE_arrow of t_expr * t_expr
   | TE_pre of t_expr
   | TE_fby of t_expr * t_expr
+  | TE_when of t_expr * Ident.t * bool
+  | TE_merge of Ident.t * t_expr * t_expr
   | TE_tuple of t_expr list
 
 type t_patt =
