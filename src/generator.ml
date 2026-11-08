@@ -23,22 +23,18 @@ module FunSet = Set.Make(struct
     let compare = compare
   end)
 
-(* parameters *)
-let enable_fby = ref false
+(* profile parameters *)
+let enable_fby = ref true
 let enable_pre = ref true
+let enable_init = ref true
 let enable_globals = ref true
 let enable_excludes = ref true
 let enable_functions = ref true
 let enable_clocks = ref true
+let enable_implies = ref true
+let enable_casts = ref true
 
-let identset = ref IdentSet.empty (* node generated identifiers *)
-let nodeidentset = ref IdentSet.empty (* globale node generated identifiers *)
-let globalidentset = ref VarSet.empty (* global generated identifiers *)
-let rset = ref VarSet.empty (* identifiers that could be read *)
-let wset = ref VarSet.empty (* identifiers that could be written *)
-let fset = ref FunSet.empty (* previously generated nodes *)
-let depmap = ref IdentMap.empty (* computed dependencies of each variables *)
-
+(* numerical parameters *)
 let max_depth = ref 20
 let max_int = ref 2550
 let max_real = ref 2550.0
@@ -52,6 +48,14 @@ let min_outputs = ref 1
 let max_outputs = ref 3
 let max_tuple_arity = ref 3
 let max_exclusion_arity = ref 5
+
+let identset = ref IdentSet.empty     (* node generated identifiers *)
+let nodeidentset = ref IdentSet.empty (* globale node generated identifiers *)
+let globalidentset = ref VarSet.empty (* global generated identifiers *)
+let rset = ref VarSet.empty           (* identifiers that could be read *)
+let wset = ref VarSet.empty           (* identifiers that could be written *)
+let fset = ref FunSet.empty           (* previously generated nodes *)
+let depmap = ref IdentMap.empty       (* computed dependencies of each variables *)
 
 type context = {
   clk : Ast.t_clock ;
@@ -236,14 +240,12 @@ and choose_expr_op ctxt _candidates n =
         binary Asttypes.Op_div [Tint];
         binary Asttypes.Op_mod [Tint];
         unary Asttypes.Op_neg [Tint];
-        unary Asttypes.Op_to_int [Treal]
       ]
     | [Tbool] -> [
         unary Asttypes.Op_not [Tbool];
         binary Asttypes.Op_and [Tbool];
         binary Asttypes.Op_or [Tbool];
         binary Asttypes.Op_xor [Tbool];
-        binary Asttypes.Op_impl [Tbool];
         comparison Asttypes.Op_eq choose_type;
         comparison Asttypes.Op_neq choose_type;
         comparison Asttypes.Op_lt choose_ordered_type;
@@ -257,13 +259,30 @@ and choose_expr_op ctxt _candidates n =
         binary Asttypes.Op_sub_f [Treal];
         binary Asttypes.Op_mul_f [Treal];
         binary Asttypes.Op_div_f [Treal];
-        unary Asttypes.Op_to_real [Tint];
       ]
     | _ -> invalid_arg "lusmith: expected scalar type in choose_expr_op"
   in
+  (* n-ary exclusion *)
   let operators =
     if !enable_excludes && ctxt.ty = [Tbool] then
       (nary Asttypes.Op_excludes [Tbool] !max_exclusion_arity)::operators
+    else operators
+  in
+  (* implies *)
+  let operators =
+    if !enable_implies && ctxt.ty = [Tbool] then
+      (binary Asttypes.Op_impl [Tbool] )::operators
+    else operators
+  in
+  (* casts *)
+  let operators =
+    if !enable_casts && ctxt.ty = [Tint] then
+      (unary Asttypes.Op_to_int [Treal])::operators
+    else operators
+  in
+  let operators =
+    if !enable_casts && ctxt.ty = [Treal] then
+      (unary Asttypes.Op_to_real [Tint])::operators
     else operators
   in
   (Rnd.choose_list_elt operators) n
@@ -347,7 +366,8 @@ and choose_expr ctxt n =
   in
   (* add temporal operators *)
   let generators =
-    if n > 0 && not ctxt.stateless then (choose_expr_arrow) :: generators
+    if n > 0 && !enable_init && not ctxt.stateless then
+      (choose_expr_arrow) :: generators
     else generators
   in
   let generators =
@@ -372,11 +392,13 @@ and choose_expr ctxt n =
   in
   (* add clock operators *)
   let generators =
-    if n > 0 && clk_candidates <> [] then choose_expr_merge::generators
+    if !enable_clocks && n > 0 && clk_candidates <> [] then
+      choose_expr_merge::generators
     else generators
   in
   let generators =
-    if ctxt.clk <> Ast.TC_base then choose_expr_when::generators
+    if !enable_clocks && ctxt.clk <> Ast.TC_base then
+      choose_expr_when::generators
     else generators
   in
   Ast.{
@@ -438,7 +460,10 @@ let choose_equations ctxt =
 (*                         Declarations and Nodes                             *)
 (* ************************************************************************** *)
 
-let keywords = [ "or" ; "and" ; "if" ; "end" ; "of" ; "fi" ; "any" ; "at" ; "in" ]
+let keywords = [
+  "or" ; "and" ; "if" ; "end" ; "of" ; "fi" ; "any" ; "at" ; "in" ; "_" ; "do" ;
+  "on"
+]
 
 let rec choose_declaration ~writable () =
   let typ = choose_base_type () in

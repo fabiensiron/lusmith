@@ -9,6 +9,13 @@ open Asttypes
 open Typed_ast
 
 (* -------------------------------------------------------------------------- *)
+(* Syntax parameters                                                          *)
+(* -------------------------------------------------------------------------- *)
+
+let op_int_div = ref "div"
+let op_real_div = ref "/"
+
+(* -------------------------------------------------------------------------- *)
 (* Lists                                                                      *)
 (* -------------------------------------------------------------------------- *)
 
@@ -70,8 +77,8 @@ let print_op = function
   | Op_add | Op_add_f -> "+"
   | Op_sub | Op_sub_f -> "-"
   | Op_mul | Op_mul_f -> "*"
-  | Op_div -> "div"
-  | Op_div_f -> "/"
+  | Op_div -> !op_int_div
+  | Op_div_f -> !op_real_div
   | Op_mod -> "mod"
   | Op_and -> "and"
   | Op_or -> "or"
@@ -186,7 +193,7 @@ and print_exp_body fmt e = match e.texpr_desc with
 
   | TE_merge (c, e1, e2) ->
     fprintf fmt
-      "(merge %a (true -> %a) (false -> %a))"
+      "(merge %a (%a) (%a))"
       Ident.print c
       print_exp e1
       print_exp e2
