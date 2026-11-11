@@ -1,0 +1,211 @@
+type features = {
+  fby : bool;
+  pre : bool;
+  init : bool;
+  globals : bool;
+  functions : bool;
+  excludes : bool;
+  implies : bool;
+  clocks : bool;
+  casts : bool;
+}
+
+type syntax = {
+  real_div : string;
+  int_div : string;
+  function_keyword : string;
+}
+
+type t = {
+  name : string;
+  features : features;
+  syntax : syntax;
+}
+
+exception Error of string
+
+let sections = [
+  "profile", ["name"];
+  "features", [
+    "fby"; "pre"; "init"; "globals"; "functions";
+    "excludes"; "implies"; "clocks"; "casts";
+  ];
+  "syntax", ["real_div"; "int_div"; "function_keyword"];
+]
+
+let default_features : features = {
+  fby = false;
+  pre = true;
+  init = true;
+  globals = true;
+  functions = true;
+  excludes = true;
+  implies = true;
+  clocks = true;
+  casts = true;
+}
+
+let default_syntax : syntax = {
+  real_div = "/";
+  int_div = "div";
+  function_keyword = "function";
+}
+
+let default ~name : t = {
+ name ;
+ features = default_features ;
+ syntax = default_syntax ;
+}
+
+let load filename =
+  let error fmt =
+    Printf.ksprintf
+      (fun msg -> raise (Error (filename ^ ": " ^ msg)))
+      fmt
+  in
+
+  let entries = Hashtbl.create 20 in
+  let section = ref "" in
+
+  let parse_line lineno line =
+    let line = String.trim line in
+    let len = String.length line in
+
+    if len = 0 || line.[0] = '#' || line.[0] = ';' then
+      ()
+    else if line.[0] = '[' then begin
+      if len < 3 || line.[len - 1] <> ']' then
+        error "line %d: invalid section" lineno;
+
+      let name = String.sub line 1 (len - 2) in
+      if not (List.mem_assoc name sections) then
+        error "line %d: unknown section [%s]" lineno name;
+
+      section := name
+    end
+    else begin
+      match String.index_opt line '=' with
+      | None ->
+        error "line %d: expected key = value" lineno
+
+      | Some pos ->
+        if !section = "" then
+          error "line %d: missing section" lineno;
+
+        let key =
+          String.sub line 0 pos |> String.trim
+        in
+        let value =
+          String.sub line (pos + 1) (len - pos - 1)
+          |> String.trim
+        in
+
+        let allowed = List.assoc !section sections in
+        if not (List.mem key allowed) then
+          error "line %d: unknown option [%s].%s"
+            lineno !section key;
+
+        let full_key = !section ^ "." ^ key in
+        if Hashtbl.mem entries full_key then
+          error "line %d: duplicate option [%s].%s"
+            lineno !section key;
+
+        Hashtbl.add entries full_key value
+    end
+  in
+
+  (* Parse the configuration file. *)
+  let ic =
+    try open_in filename
+    with Sys_error msg -> error "%s" msg
+  in
+
+  (try
+     let lineno = ref 0 in
+     while true do
+       let line = input_line ic in
+       incr lineno;
+       parse_line !lineno line
+     done
+   with
+   | End_of_file -> close_in ic
+   | exn -> close_in_noerr ic; raise exn);
+
+  (* Retrieve an optional configuration value. *)
+  let find section key =
+    Hashtbl.find_opt entries (section ^ "." ^ key)
+  in
+
+  (* Retrieve a required value. *)
+  let get section key =
+    match find section key with
+    | Some value -> value
+    | None -> error "missing option [%s].%s" section key
+  in
+
+  (* Read a Boolean, using its default when absent. *)
+  let get_bool ~default key =
+    match find "features" key with
+    | None -> default
+    | Some "true" -> true
+    | Some "false" -> false
+    | Some value ->
+      error "invalid Boolean [features].%s = %S" key value
+  in
+
+  (* Read a quoted string, using its default when absent. *)
+  let get_syntax ~default key =
+    match find "syntax" key with
+    | None -> default
+    | Some value ->
+      let len = String.length value in
+
+      if len < 2 ||
+         value.[0] <> '"' ||
+         value.[len - 1] <> '"'
+      then
+        error "expected quoted string for [syntax].%s" key;
+
+      let result = String.sub value 1 (len - 2) in
+
+      if result = "" || String.contains result '"' then
+        error "invalid quoted string for [syntax].%s" key;
+
+      result
+  in
+
+  let name = get "profile" "name" in
+  if name = "" then
+    error "profile name cannot be empty";
+
+  {
+    name;
+    features = {
+      fby = get_bool ~default:false "fby";
+      pre = get_bool ~default:true "pre";
+      init = get_bool ~default:true "init";
+      globals = get_bool ~default:true "globals";
+      functions = get_bool ~default:true "functions";
+      excludes = get_bool ~default:true "excludes";
+      implies = get_bool ~default:true "implies";
+      clocks = get_bool ~default:true "clocks";
+      casts = get_bool ~default:true "casts";
+    };
+    syntax = {
+      real_div = get_syntax ~default:"/" "real_div";
+      int_div = get_syntax ~default:"div" "int_div";
+      function_keyword = get_syntax ~default:"function" "function_keyword";
+    };
+  }
+
+let merge_features (a : features) (b : features) : features = {
+  fby = a.fby && b.fby;
+  pre = a.pre && b.pre;
+  init = a.init && b.init;
+  globals = a.globals && b.globals;
+  functions = a.functions && b.functions;
+  excludes = a.excludes && b.excludes;
+  implies = a.implies && b.implies;
+  clocks = a.clocks && b.clocks;
+  casts = a.casts && b.casts;
+}
