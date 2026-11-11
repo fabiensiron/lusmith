@@ -6,12 +6,21 @@ type features = {
   functions : bool;
   excludes : bool;
   implies : bool;
+  modulo : bool;
   clocks : bool;
   casts : bool;
 }
 
 type syntax = {
+  real_add : string;
+  real_mul : string;
+  real_sub : string;
+  real_neg : string;
   real_div : string;
+  real_lt : string;
+  real_le : string;
+  real_gt : string;
+  real_ge : string;
   int_div : string;
   function_keyword : string;
 }
@@ -28,9 +37,13 @@ let sections = [
   "profile", ["name"];
   "features", [
     "fby"; "pre"; "init"; "globals"; "functions";
-    "excludes"; "implies"; "clocks"; "casts";
+    "excludes"; "implies"; "modulo"; "clocks"; "casts";
   ];
-  "syntax", ["real_div"; "int_div"; "function_keyword"];
+  "syntax", [
+    "real_div"; "real_mul"; "real_sub"; "real_add"; "real_neg";
+    "real_lt"; "real_le"; "real_gt"; "real_ge";
+    "int_div"; "function_keyword"
+  ];
 ]
 
 let default_features : features = {
@@ -42,11 +55,20 @@ let default_features : features = {
   excludes = true;
   implies = true;
   clocks = true;
+  modulo = true;
   casts = true;
 }
 
 let default_syntax : syntax = {
+  real_add = "+";
+  real_mul = "*";
+  real_sub = "-";
+  real_neg = "-";
   real_div = "/";
+  real_lt = "<";
+  real_le = "<=";
+  real_gt = ">";
+  real_ge = ">=";
   int_div = "div";
   function_keyword = "function";
 }
@@ -181,6 +203,7 @@ let load filename =
   {
     name;
     features = {
+      modulo = get_bool ~default:true "modulo";
       fby = get_bool ~default:false "fby";
       pre = get_bool ~default:true "pre";
       init = get_bool ~default:true "init";
@@ -192,6 +215,14 @@ let load filename =
       casts = get_bool ~default:true "casts";
     };
     syntax = {
+      real_lt = get_syntax ~default:"<" "real_lt";
+      real_le = get_syntax ~default:"<=" "real_le";
+      real_gt = get_syntax ~default:">" "real_gt";
+      real_ge = get_syntax ~default:">=" "real_ge";
+      real_neg = get_syntax ~default:"-" "real_neg";
+      real_sub = get_syntax ~default:"-" "real_sub";
+      real_mul = get_syntax ~default:"*" "real_mul";
+      real_add = get_syntax ~default:"+" "real_add";
       real_div = get_syntax ~default:"/" "real_div";
       int_div = get_syntax ~default:"div" "int_div";
       function_keyword = get_syntax ~default:"function" "function_keyword";
@@ -199,6 +230,7 @@ let load filename =
   }
 
 let merge_features (a : features) (b : features) : features = {
+  modulo = a.modulo && b.modulo;
   fby = a.fby && b.fby;
   pre = a.pre && b.pre;
   init = a.init && b.init;

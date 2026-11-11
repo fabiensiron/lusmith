@@ -13,7 +13,9 @@ type const =
   | Creal of float
 
 type op =
-  | Op_eq | Op_neq | Op_lt | Op_le | Op_gt | Op_ge
+  | Op_eq | Op_neq
+  | Op_lt | Op_le | Op_gt | Op_ge
+  | Op_lt_f | Op_le_f | Op_gt_f | Op_ge_f
   | Op_add | Op_sub | Op_mul | Op_div | Op_mod | Op_neg
   | Op_add_f | Op_sub_f | Op_mul_f | Op_div_f | Op_neg_f
   | Op_not

@@ -49,7 +49,12 @@ module Make(Config : sig
   let print_const fmt = function
     | Cbool b -> pp_print_string fmt (if b then "true" else "false")
     | Cint i -> fprintf fmt "%d" i
-    | Creal x -> fprintf fmt "%s" (string_of_real x)
+    | Creal x ->
+      let s = string_of_real x in
+      if s.[0] = '-' then
+        fprintf fmt "%s%s" syntax.real_neg (String.sub s 1 @@ String.length s - 1)
+      else
+        fprintf fmt "%s" s
 
   let print_base_type fmt = function
     | Tbool -> pp_print_string fmt "bool"
@@ -100,9 +105,16 @@ module Make(Config : sig
     | Op_le -> "<="
     | Op_gt -> ">"
     | Op_ge -> ">="
-    | Op_add | Op_add_f -> "+"
-    | Op_sub | Op_sub_f -> "-"
-    | Op_mul | Op_mul_f -> "*"
+    | Op_lt_f -> syntax.real_lt
+    | Op_le_f -> syntax.real_le
+    | Op_gt_f -> syntax.real_gt
+    | Op_ge_f -> syntax.real_ge
+    | Op_add -> "+"
+    | Op_add_f -> syntax.real_add
+    | Op_sub -> "-"
+    | Op_sub_f -> syntax.real_sub
+    | Op_mul -> "*"
+    | Op_mul_f -> syntax.real_mul
     | Op_div -> syntax.int_div
     | Op_div_f -> syntax.real_div
     | Op_mod -> "mod"
@@ -181,9 +193,14 @@ module Make(Config : sig
         (print_op op)
         (print_exp_prec p2) e2
 
-    | TE_op ((Op_neg | Op_neg_f), [e]) ->
+    | TE_op (Op_neg, [e]) ->
       fprintf fmt "@[<hov 2>-@ %a@]"
         (print_exp_prec (precedence_op Op_neg)) e
+
+    | TE_op (Op_neg_f, [e]) ->
+      fprintf fmt "@[<hov 2>%s@ %a@]"
+        syntax.real_neg
+        (print_exp_prec (precedence_op Op_neg_f)) e
 
     | TE_op (Op_not, [e]) ->
       fprintf fmt "@[<hov 2>not@ %a@]"

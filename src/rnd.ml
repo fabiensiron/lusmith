@@ -52,10 +52,20 @@ module CharSet = struct
     t.(!k) <- '_';
     t
 
+  let init_id_nodigit_nocap_nounderscore () =
+    let t = Array.make 26 '0' in
+    (* create the character dataset *)
+    let k = ref 0 in
+    for i = 97 to 122 do
+      t.(!k) <- Char.chr i; k := !k + 1
+    done;
+    t
+
   let cset = ref @@ init_generic ()
   let id_cset = ref @@ init_id ()
   let id_nodigit_cset = ref @@ init_id_nodigit ()
   let id_nodigit_nocap_cset = ref @@ init_id_nodigit_nocap ()
+  let id_nodigit_nocap_nounderscore_cset = ref @@ init_id_nodigit_nocap_nounderscore ()
 end
 
 let init () =

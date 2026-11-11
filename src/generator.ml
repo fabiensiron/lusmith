@@ -163,7 +163,7 @@ module Make(Config : sig
   let choose_type ctxt =
     [ choose_base_type ctxt ]
 
-  let choose_ordered_type _ =
+  let _choose_ordered_type _ =
     [ [ Asttypes.Tint ; Asttypes.Treal ] |> Rnd.choose_list_elt ]
 
   (* ************************************************************************** *)
@@ -220,7 +220,6 @@ module Make(Config : sig
           binary Asttypes.Op_sub [Tint];
           binary Asttypes.Op_mul [Tint];
           binary Asttypes.Op_div [Tint];
-          binary Asttypes.Op_mod [Tint];
           unary Asttypes.Op_neg [Tint];
         ]
       | [Tbool] -> [
@@ -230,10 +229,14 @@ module Make(Config : sig
           binary Asttypes.Op_xor [Tbool];
           comparison Asttypes.Op_eq choose_type;
           comparison Asttypes.Op_neq choose_type;
-          comparison Asttypes.Op_lt choose_ordered_type;
-          comparison Asttypes.Op_le choose_ordered_type;
-          comparison Asttypes.Op_gt choose_ordered_type;
-          comparison Asttypes.Op_ge choose_ordered_type;
+          comparison Asttypes.Op_lt (fun _ -> [Tint]);
+          comparison Asttypes.Op_le (fun _ -> [Tint]);
+          comparison Asttypes.Op_gt (fun _ -> [Tint]);
+          comparison Asttypes.Op_ge (fun _ -> [Tint]);
+          comparison Asttypes.Op_lt_f (fun _ -> [Treal]);
+          comparison Asttypes.Op_le_f (fun _ -> [Treal]);
+          comparison Asttypes.Op_gt_f (fun _ -> [Treal]);
+          comparison Asttypes.Op_ge_f (fun _ -> [Treal]);
         ]
       | [Treal] -> [
           unary Asttypes.Op_neg_f [Treal];
@@ -254,6 +257,12 @@ module Make(Config : sig
     let operators =
       if features.implies && ctxt.ty = [Tbool] then
         (binary Asttypes.Op_impl [Tbool] )::operators
+      else operators
+    in
+    (* modulo *)
+    let operators =
+      if features.modulo && ctxt.ty = [Tint] then
+        (binary Asttypes.Op_mod [Tint])::operators
       else operators
     in
     (* casts *)
@@ -494,7 +503,10 @@ module Make(Config : sig
     let typ = choose_base_type () in
     let clk = match clk with None -> choose_clock () | Some c -> c in
     let ident = choose_ident parameters.min_ident parameters.max_ident Ident.Stream in
-    if IdentSet.mem ident.name !identset || List.mem ident.name keywords then
+    if IdentSet.mem ident.name !identset || List.mem ident.name keywords ||
+       (* TODO: temporary fix for heptagon *)
+       ident.name.[0] = '_' || ident.name.[(String.length ident.name) - 1] = '_' ||
+       List.mem "" (String.split_on_char '_' ident.name) then
       choose_declaration ~writable ~clk ()
     else
       begin
@@ -530,7 +542,10 @@ module Make(Config : sig
 
   let rec choose_node_ident () =
     let ident = choose_ident 1 10 Ident.Node in
-    if IdentSet.mem ident.name !nodeidentset || List.mem ident.name keywords then
+    if IdentSet.mem ident.name !nodeidentset || List.mem ident.name keywords ||
+       ident.name.[0] = '_' || ident.name.[(String.length ident.name) - 1] = '_' ||
+       List.mem "" (String.split_on_char '_' ident.name)
+    then
       choose_node_ident ()
     else
       begin
