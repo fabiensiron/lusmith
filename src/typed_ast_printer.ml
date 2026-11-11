@@ -56,8 +56,35 @@ module Make(Config : sig
     | Tint -> pp_print_string fmt "int"
     | Treal -> pp_print_string fmt "real"
 
-  let print_var_dec fmt (name, ty, _clk) =
-    fprintf fmt "%a: %a" Ident.print name print_base_type ty
+  let rec print_clock_steps fmt = function
+    | TC_base -> ()
+    | TC_on (parent, var, positive) ->
+      print_clock_steps fmt parent;
+(*      match syntax.clock_annotation with
+      | Profile.Clock_inferred -> ()
+        | Profile.Clock_onot -> *)
+        fprintf fmt " %s %a"
+          (if positive then "on" else "onot")
+          Ident.print var
+(*      | Profile.Clock_enum ->
+        fprintf fmt " on %s(%a)"
+          (if positive then "true" else "false")
+          Ident.print controller *)
+
+  let print_clock fmt = function
+    | TC_base -> ()
+    | clock ->
+     (* match syntax.clock_annotation with
+      | Profile.Clock_inferred -> ()
+      | Profile.Clock_onot
+        | Profile.Clock_enum -> *)
+        fprintf fmt " :: .%a" print_clock_steps clock
+
+  let print_var_dec fmt (name, ty, clk) =
+    fprintf fmt "%a: %a%a"
+      Ident.print name
+      print_base_type ty
+      print_clock clk
 
   let print_var_dec_list fmt vars =
     pp_list pp_semicolon print_var_dec fmt vars

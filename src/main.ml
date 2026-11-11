@@ -89,7 +89,7 @@ let positional =
 
 let load_profiles () =
   match List.rev !profile_files with
-  | [] -> [] (* TODO: default profile Profile.default ~name:"default" *)
+  | [] -> [Profile.default ~name:"default"]
   | paths -> List.map Profile.load paths
 
 let merge_profiles (profiles : Profile.t list) =

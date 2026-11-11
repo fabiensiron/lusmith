@@ -403,16 +403,20 @@ module Make(Config : sig
     loop available arity
 
   let choose_patt ctxt =
-    let limit = min parameters.max_tuple_arity (VarSet.cardinal !wset) in
-    let arity = if limit <= 0 then 1 else (Rnd.choose_int limit) + 1 in
-    let vars = choose_vars !wset arity in
+    let ((_, _, clk) as var0) = choose_varset !wset in
+    let available = VarSet.filter (fun (_, _, clk1) -> clk1 = clk) !wset in
+    let limit = min parameters.max_tuple_arity @@ VarSet.cardinal available in
+    let arity = 1 + Rnd.choose_int limit in
+    let vars = var0 :: choose_vars (VarSet.remove var0 available) (arity - 1) in
     List.iter (fun v -> wset := VarSet.remove v !wset) vars;
     let ty = List.map (fun (_,ty,_) -> ty) vars in
     let targets =
       List.fold_left
-        (fun acc (id, _, _) -> IdentSet.add id.Ident.name acc)
-        IdentSet.empty vars in
-    let ctxt = { ctxt with ty; targets } in
+        (fun acc (id, _, _) ->
+           IdentSet.add id.Ident.name acc)
+        IdentSet.empty vars
+    in
+    let ctxt = { ctxt with ty; targets; clk } in
     (Ast.{
         tpatt_desc = List.map (fun (v,_,_) -> v) vars;
         tpatt_type = ty;
@@ -457,16 +461,46 @@ module Make(Config : sig
     "when" ; "whenot" ; "xor" ; "_"
   ]
 
-  let rec choose_declaration ~writable () =
+  let rec clock_depth = function
+    | Ast.TC_base -> 0
+    | Ast.TC_on (parent, _, _) -> 1 + clock_depth parent
+
+  let rec clock_vars = function
+    | Ast.TC_base -> []
+    | Ast.TC_on (parent, controller, _) -> controller :: clock_vars parent
+
+  let add_clock_deps variable clock =
+    List.iter
+      (fun controller ->
+         add_deps variable controller.Ident.name)
+      (clock_vars clock)
+
+  let choose_clock () =
+    let candidates =
+      VarSet.elements !rset
+      |> List.filter (fun ((_, ty, clk) as var) ->
+          ty = Asttypes.Tbool &&
+          not (VarSet.mem var !globalidentset) &&
+          clock_depth clk < parameters.max_clock_depth)
+    in
+    if not features.clocks || candidates = [] || Rnd.choose_bool () (* 3 <> 0 *) then
+      Ast.TC_base
+    else
+      let (id, _, clk) = Rnd.choose_list_elt candidates in
+      Ast.TC_on (clk, id, Rnd.choose_bool ())
+
+  (* TODO: allow clocked declaration for node inputs and outputs *)
+  let rec choose_declaration ~writable ?(clk:Ast.t_clock option) () =
     let typ = choose_base_type () in
-    let clk = Ast.TC_base in
+    let clk = match clk with None -> choose_clock () | Some c -> c in
     let ident = choose_ident parameters.min_ident parameters.max_ident Ident.Stream in
     if IdentSet.mem ident.name !identset || List.mem ident.name keywords then
-      choose_declaration ~writable ()
+      choose_declaration ~writable ~clk ()
     else
       begin
         let var = (ident, typ, clk) in
         identset := IdentSet.add ident.name !identset;
+        add_clock_deps ident.name clk;
         rset := VarSet.add var !rset;
         if writable then
           wset := VarSet.add var !wset;
@@ -508,14 +542,14 @@ module Make(Config : sig
     reset_environment ();
     let ident = choose_node_ident () in
     let inputs =
-      Rnd.choose_list (choose_declaration ~writable:false)
-        parameters.min_inputs parameters.max_inputs in
+      Rnd.choose_list (choose_declaration ~writable:false ~clk:Ast.TC_base)
+        parameters.min_inputs parameters.max_inputs |> List.rev in
     let outputs =
-      Rnd.choose_list (choose_declaration ~writable:true)
-        parameters.min_outputs parameters.max_outputs in
+      Rnd.choose_list (choose_declaration ~writable:true ~clk:Ast.TC_base)
+        parameters.min_outputs parameters.max_outputs |> List.rev in
     let locals =
       Rnd.choose_list (choose_declaration ~writable:true)
-        parameters.min_locals parameters.max_locals in
+        parameters.min_locals parameters.max_locals |> List.rev in
     let ctxt = { empty_context with stateless } in
     let equations = choose_equations ctxt in
     (* pp_deps (); *)
@@ -538,7 +572,7 @@ module Make(Config : sig
 
   let choose_glob () =
     reset_environment ();
-    let (id, ty, _clk) as var = choose_declaration ~writable:false () in
+    let (id, ty, _clk) as var = choose_declaration ~writable:false ~clk:Ast.TC_base () in
     globalidentset := VarSet.add var !globalidentset;
     let ctxt = {
       empty_context with ty = [ty]; targets = IdentSet.singleton id.Ident.name } in
