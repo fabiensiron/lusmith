@@ -43,8 +43,8 @@ module Make(Config : sig
     clk : Ast.t_clock ;
     ty : Asttypes.ty;
     targets : IdentSet.t;
-    delayed : bool;
-    initialized : bool;
+    delayed : bool;        (* causality restriction *)
+    initialized : bool;    (* initialization restriction *)
     stateless : bool;
   }
 
@@ -290,11 +290,13 @@ module Make(Config : sig
       choose_expr { ctxt with initialized = true } @@ n - 1)
 
   and choose_expr_pre ctxt _candidates n =
-    Ast.TE_pre (choose_expr { ctxt with delayed = true } @@ n - 1)
+    Ast.TE_pre (
+      choose_expr { ctxt with delayed = true; initialized = false } @@ n - 1
+    )
 
   and choose_expr_fby ctxt _candidates n =
     Ast.TE_fby (
-      choose_expr { ctxt with initialized = false } @@ n- 1,
+      choose_expr ctxt @@ n- 1,
       choose_expr { ctxt with initialized = false; delayed = true} @@ n - 1
     )
 
@@ -334,7 +336,7 @@ module Make(Config : sig
     Ast.TE_app
       (name,
        List.map (fun ty ->
-           choose_expr { ctxt with ty = [ty] } (n - 1)
+           choose_expr { ctxt with ty = [ty] ; initialized = false } (n - 1)
          ) inputs)
 
   and choose_expr ctxt n =
