@@ -64,13 +64,14 @@ module Make(Config : sig
   let rec print_clock_steps fmt = function
     | TC_base -> ()
     | TC_on (parent, var, positive) ->
-      print_clock_steps fmt parent;
+      if syntax.clock_decl_parents = "true" then
+        print_clock_steps fmt parent;
 (*      match syntax.clock_annotation with
       | Profile.Clock_inferred -> ()
         | Profile.Clock_onot -> *)
-        fprintf fmt " %s %a"
-          (if positive then "on" else "onot")
-          Ident.print var
+      fprintf fmt " %s %a"
+        (if positive then syntax.clock_decl_positive else syntax.clock_decl_negative)
+        Ident.print var
 (*      | Profile.Clock_enum ->
         fprintf fmt " on %s(%a)"
           (if positive then "true" else "false")
@@ -83,7 +84,7 @@ module Make(Config : sig
       | Profile.Clock_inferred -> ()
       | Profile.Clock_onot
         | Profile.Clock_enum -> *)
-        fprintf fmt " :: .%a" print_clock_steps clock
+        fprintf fmt "%s%a" syntax.clock_annot print_clock_steps clock
 
   let print_var_dec fmt (name, ty, clk) =
     fprintf fmt "%a: %a%a"
@@ -161,7 +162,7 @@ module Make(Config : sig
       fprintf fmt "(%a)" print_exp e
 
   and print_exp_prec min_prec fmt e =
-    if precedence e < min_prec then
+    if syntax.force_paren = "true" || (precedence e < min_prec) then
       fprintf fmt "(@[%a@])" print_exp_body e
     else
       print_exp_body fmt e
@@ -238,9 +239,11 @@ module Make(Config : sig
 
     | TE_merge (c, e1, e2) ->
       fprintf fmt
-        "(merge %a (%a) (%a))"
+        "(merge %a (%s%a) (%s%a))"
         Ident.print c
+        (if syntax.clock_merge_guards = "true" then "true -> " else "")
         print_exp e1
+        (if syntax.clock_merge_guards = "true" then "false -> " else "")
         print_exp e2
 
     | TE_app (name, e_list) | TE_prim (name, e_list) ->

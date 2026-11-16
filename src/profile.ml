@@ -23,6 +23,12 @@ type syntax = {
   real_ge : string;
   int_div : string;
   function_keyword : string;
+  force_paren : string;
+  clock_annot : string;
+  clock_decl_positive : string;
+  clock_decl_negative : string;
+  clock_decl_parents : string;
+  clock_merge_guards : string;
 }
 
 type t = {
@@ -42,7 +48,9 @@ let sections = [
   "syntax", [
     "real_div"; "real_mul"; "real_sub"; "real_add"; "real_neg";
     "real_lt"; "real_le"; "real_gt"; "real_ge";
-    "int_div"; "function_keyword"
+    "int_div"; "function_keyword" ; "force_paren";
+    "clock_annot"; "clock_decl_positive"; "clock_decl_negative";
+    "clock_decl_parents"; "clock_merge_guards"
   ];
 ]
 
@@ -71,6 +79,12 @@ let default_syntax : syntax = {
   real_ge = ">=";
   int_div = "div";
   function_keyword = "function";
+  force_paren = "false";
+  clock_annot = " :: .";
+  clock_decl_positive = "on";
+  clock_decl_negative = "onot";
+  clock_decl_parents = "true";
+  clock_merge_guards = "false";
 }
 
 let default ~name : t = {
@@ -190,7 +204,7 @@ let load filename =
 
       let result = String.sub value 1 (len - 2) in
 
-      if result = "" || String.contains result '"' then
+      if String.contains result '"' then
         error "invalid quoted string for [syntax].%s" key;
 
       result
@@ -226,6 +240,12 @@ let load filename =
       real_div = get_syntax ~default:"/" "real_div";
       int_div = get_syntax ~default:"div" "int_div";
       function_keyword = get_syntax ~default:"function" "function_keyword";
+      force_paren = get_syntax ~default:"false" "force_paren";
+      clock_annot = get_syntax ~default:" :: ." "clock_annot";
+      clock_decl_positive = get_syntax ~default:"on" "clock_decl_positive";
+      clock_decl_negative = get_syntax ~default:"onot" "clock_decl_negative";
+      clock_decl_parents = get_syntax ~default:"true" "clock_decl_parents";
+      clock_merge_guards = get_syntax ~default:"false" "clock_merge_guards";
     };
   }
 

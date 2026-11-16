@@ -64,6 +64,12 @@ let spec =
     "-set-int-div", set_syntax (fun s v -> {s with int_div = v}), "Set integer division operator syntax";
     "-set-function-keyword", set_syntax (fun s v -> {s with function_keyword = v}),
       "Set function keyword syntax";
+    "-set-force-paren", set_syntax (fun s v -> {s with force_paren = v}), "Force parenthesis syntax";
+    "-set-clock-annot", set_syntax (fun s v -> {s with clock_annot = v}), "Set clock annotation syntax";
+    "-set-clock-decl-positive",
+      set_syntax (fun s v -> {s with clock_decl_positive = v}), "Set clock positive declaration syntax";
+    "-set-clock-decl-negative",
+      set_syntax (fun s v -> {s with clock_decl_negative = v}), "Set clock negative declaration syntax";
 
     (* misc *)
     "-verbose", Arg.Set verbose, "print intermediate transformations";
@@ -199,31 +205,6 @@ let run () =
   (* Main node selection remains TODO, as in your original main. *)
   ignore !main_name
 
-(*
-let file, _main =
-  let file = ref None in
-  let main = ref None in
-  let set_file s =
-    if not (Filename.check_suffix s ".lus") then
-      raise (Arg.Bad "no .lus extension");
-    file := Some s
-  in
-  let set_main s =
-    main := Some s
-  in
-  let cpt = ref 0 in
-  let set s =
-    incr cpt;
-    match !cpt with
-    | 1 -> set_file s
-    | 2 -> set_main s
-    | _ -> raise (Arg.Bad "Too many arguments")
-  in
-  Arg.parse spec set usage;
-  (!file, (* TODO *)
-  (* (match !file with Some f -> f | None -> Arg.usage spec usage; exit 1), *)
-   !main)
-*)
 let () =
   try run () with
   | Profile.Error msg
@@ -234,13 +215,3 @@ let () =
   | e ->
     eprintf "Anomaly: %s@." (Printexc.to_string e);
     exit 1
-(*  ignore file;
-  try
-    Rnd.init ();
-    let ast = Generator.choose_file 10 20 in
-    Typed_ast_printer.print_node_list_std ast;
-    exit 0
-  with
-    | e ->
-        eprintf "Anomaly: %s\n@." (Printexc.to_string e);
-        exit 1 *)
