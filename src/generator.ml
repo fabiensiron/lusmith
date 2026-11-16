@@ -469,7 +469,7 @@ module Make(Config : sig
     "node" ; "not" ; "otherwise" ; "real" ; "reset" ; "restart" ; "returns" ;
     "state" ; "switch" ; "tel" ; "then" ; "type" ; "uint" ; "uint16" ;
     "uint32" ; "uint64" ; "uint8" ; "unless" ; "until" ; "var" ;
-    "when" ; "whenot" ; "xor" ; "_"
+    "when" ; "whenot" ; "xor" ; "is"; "_"
   ]
 
   let rec clock_depth = function
