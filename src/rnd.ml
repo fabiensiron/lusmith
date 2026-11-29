@@ -1,4 +1,5 @@
 module R = Random
+module State = R.State
 
 module CharSet = struct
   type t = char array
@@ -68,8 +69,10 @@ module CharSet = struct
   let id_nodigit_nocap_nounderscore_cset = ref @@ init_id_nodigit_nocap_nounderscore ()
 end
 
-let init () =
-  R.self_init ()
+let init ?seed () =
+  match seed with
+  | None -> R.self_init ()
+  | Some seed -> R.init seed
 
 let choose_bool = R.bool
 
